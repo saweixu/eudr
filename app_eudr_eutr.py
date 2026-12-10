@@ -64,6 +64,17 @@ def cell_text(value):
     return "" if value is None else str(value).strip()
 
 
+def invoice_reference(filename):
+    match = re.match(
+        r"^([A-Z]{4}[0-9]{7})\s*-+\s*INV\s*&\s*PL\b.*?\bHBL\s*[-#: ]*\s*([0-9]+)\b",
+        Path(filename).stem,
+        re.IGNORECASE,
+    )
+    if match:
+        return f"{match[1].upper()}-{match[2]}"
+    return filename
+
+
 def clean_hs(value, number_format=""):
     """Garde les chiffres et ignore les espaces, y compris les espaces insécables."""
     if isinstance(value, bool):
@@ -266,7 +277,7 @@ def main():
     if not summary:
         return
 
-    rows = list(results)
+    rows = [(*row[:-1], invoice_reference(row[-1])) for row in results]
     st.dataframe(summary, hide_index=True)
     st.subheader(f"{len(rows)} ligne(s) unique(s) à vérifier")
     if rows:
