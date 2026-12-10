@@ -35,16 +35,20 @@ class AnnexCode:
         return self.label.removeprefix("ex ").replace(" ", "")
 
 
-# Périmètre demandé : caoutchouc naturel, bois, pâte, papier et articles bois.
-# Les autres familles de l'annexe EUDR sont volontairement absentes.
-EUDR_CODES = tuple(AnnexCode(f"ex {code}") for code in (
-    "4001", "4005", "4006", "4007", "4008", "4011", "4012 90 30",
-    "4013", "4015", "4017",
-    *(str(code) for code in range(4401, 4422)), "47", "48",
-    "9401 31 00", "9401 41 00", "9401 61 00", "9401 69 00",
-    "9401 80 00", "9401 91 90",
-    "9403 30", "9403 40", "9403 50", "9403 60", "9403 91", "9406 10 00",
-))
+# Annexe I consolidée au 18 septembre 2026 : caoutchouc naturel, soja et bois.
+EUDR_CODES = (
+    *(AnnexCode(f"ex {code}") for code in (
+        "4001", "4005", "4006", "4007", "4008", "4011", "4012 90 30",
+        "4013", "4015", "4017",
+    )),
+    *(AnnexCode(code) for code in ("1201 90 00", "1208 10", "1507", "2304")),
+    *(AnnexCode(f"ex {code}") for code in (
+        *(str(code) for code in range(4401, 4422)), "47", "48",
+        "9401 31 00", "9401 41 00", "9401 61 00", "9401 69 00",
+        "9401 80 00", "9401 91 90",
+        "9403 30", "9403 40", "9403 50", "9403 60", "9403 91", "9406 10 00",
+    )),
+)
 EUTR_CODES = (
     *(AnnexCode(code) for code in (
         "4401", "4403", "4406", "4407", "4408", "4409", "4410", "4411",
@@ -224,7 +228,7 @@ def export_excel(rows):
     notes = workbook.create_sheet("Sources")
     notes.column_dimensions["A"].width = 110
     for line in (
-        "EUDR : caoutchouc naturel, bois, pâte, papier, carton et articles en bois sélectionnés.",
+        "EUDR : caoutchouc naturel, soja, bois, pâte, papier, carton et articles en bois sélectionnés.",
         "EUTR : annexe historique. « correspondance » indique un rapprochement avec un code actuel.",
         "ex : seule la partie décrite dans l’annexe est visée. Confirmer matière, état et usage.",
         "Code à préciser : le code de la facture est plus court que l’entrée de l’annexe.",
@@ -256,7 +260,7 @@ def main():
     st.sidebar.markdown(f"[Annexe I EUDR]({EUDR_ANNEX})")
     st.sidebar.markdown(f"[Annexe EUTR]({EUTR_ANNEX})")
     st.title("Contrôle HS · EUDR / EUTR")
-    st.caption("Caoutchouc naturel, bois, pâte, papier, carton et articles en bois sélectionnés.")
+    st.caption("Caoutchouc naturel, soja, bois, pâte, papier, carton et articles en bois sélectionnés.")
     uploads = st.file_uploader("Factures Excel (.xlsx)", type=["xlsx"], accept_multiple_files=True)
     if not uploads:
         return
