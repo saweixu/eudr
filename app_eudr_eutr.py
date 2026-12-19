@@ -1,306 +1,815 @@
-"""Contrôle des factures Excel par codes SH. Lancer avec streamlit run app_eudr_eutr.py."""
+import streamlit as st
+import pandas as pd
 
-import io
-import re
-from dataclasses import dataclass
+from openpyxl import load_workbook, Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+from rapidfuzz import fuzz, process
+from decimal import Decimal, ROUND_HALF_UP
+from collections import defaultdict
+from copy import copy
+from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlsplit
+from zipfile import ZipFile, ZIP_DEFLATED
+import hashlib
+import re
 
-from openpyxl import Workbook, load_workbook
-from openpyxl.styles import Alignment, Font, PatternFill
-from openpyxl.utils import get_column_letter
-
-
-EUDR_ANNEX = "https://eur-lex.europa.eu/legal-content/FR/TXT/?uri=CELEX%3A02023R1115-20260918"
-EUTR_ANNEX = "https://eur-lex.europa.eu/eli/reg/2010/995/2020-01-01/fra/pdf#page=13"
-HS_CORRELATIONS = ("https://www.wcoomd.org/en/topics/nomenclature/instrument-and-tools/"
-                   "hs-nomenclature-2022-edition/correlation-tables-hs-2017-2022.aspx")
-FIRST_ITEM_ROW = 20
-LOGO_PATH = Path(__file__).with_name("logo.png")
-INVOICE_COLUMNS = (2, 3, 5, 6, 12)  # B = anglais, C = HS, E = chinois, F = matière, L = lien
-OUT_COLUMNS = ("HS", "Description anglaise", "Description chinoise", "Material", "Lien",
-               "Code EUDR", "Code EUTR", "Facture")
-HS_LENGTHS = {4, 6, 8, 10}
-TOTAL_LABEL = re.compile(r"(?:sum|total|grand\s+total|subtotal|合计|总计)\s*[:：]?", re.I)
-HYPERLINK_FORMULA = re.compile(r'^=\s*(?:_xlfn\.)?HYPERLINK\s*\(\s*"((?:[^"]|"")*)"', re.I)
-
-
-@dataclass(frozen=True)
-class AnnexCode:
-    label: str
-    successors: tuple[str, ...] = ()
-
-    @property
-    def prefix(self):
-        return self.label.removeprefix("ex ").replace(" ", "")
-
-
-# Annexe I consolidée au 18 septembre 2026 : caoutchouc naturel, soja et bois.
-EUDR_CODES = (
-    *(AnnexCode(f"ex {code}") for code in (
-        "4001", "4005", "4006", "4007", "4008", "4011", "4012 90 30",
-        "4013", "4015", "4017",
-    )),
-    *(AnnexCode(code) for code in ("1201 90 00", "1208 10", "1507", "2304")),
-    *(AnnexCode(f"ex {code}") for code in (
-        *(str(code) for code in range(4401, 4422)), "47", "48",
-        "9401 31 00", "9401 41 00", "9401 61 00", "9401 69 00",
-        "9401 80 00", "9401 91 90",
-        "9403 30", "9403 40", "9403 50", "9403 60", "9403 91", "9406 10 00",
-    )),
-)
-EUTR_CODES = (
-    *(AnnexCode(code) for code in (
-        "4401", "4403", "4406", "4407", "4408", "4409", "4410", "4411",
-        "4412", "4413 00 00",
-    )),
-    AnnexCode("4414 00", ("441410", "441490")),
-    *(AnnexCode(code) for code in (
-        "4415", "4416 00 00", "4418", "47", "48",
-        "9403 30", "9403 40", "9403 50 00", "9403 60",
-    )),
-    AnnexCode("9403 90 30", ("940391",)),
-    AnnexCode("9406 00 20", ("94061000",)),
+st.set_page_config(
+    page_title="Customs Invoice Manager",
+    page_icon="📦",
+    layout="wide"
 )
 
+st.title("📦 Customs Invoice Manager")
+st.caption("Contrôle HS • Correction • Répartition • Export Excel")
 
-def cell_text(value):
-    return "" if value is None else str(value).strip()
+COLS = [
+    "Article", "Description", "HS", "Unit price",
+    "Chinese", "Material", "Mark", "Cartons",
+    "Pieces", "Value", "Net", "Gross", "Link"
+]
 
+def clean(v):
+    return "" if v is None else str(v).strip()
 
-def invoice_reference(filename):
-    match = re.match(
-        r"^([A-Z]{4}[0-9]{7})\s*-+\s*INV\s*&\s*PL\b.*?\bHBL\s*[-#: ]*\s*([0-9]+)\b",
-        Path(filename).stem,
-        re.IGNORECASE,
+def hs(v):
+    s = re.sub(r"\.0+$", "", clean(v))
+    s = re.sub(r"[\s.-]", "", s)
+    return s.zfill(10) if s.isdigit() and len(s) == 9 else s
+
+def dec(v):
+    return Decimal(clean(v).replace(",", "."))
+
+def normalize(v):
+    return " ".join(
+        re.findall(r"\w+", clean(v).upper())
     )
-    if match:
-        return f"{match[1].upper()}-{match[2]}"
-    return filename
 
+def risk_icon(v):
+    return {
+        "très élevé": "🔴",
+        "élevé": "🟠",
+        "moyen": "🟡",
+        "faible": "🟢"
+    }.get(clean(v).lower(), "⚪")
 
-def clean_hs(value, number_format=""):
-    """Garde les chiffres et ignore les espaces, y compris les espaces insécables."""
-    if isinstance(value, bool):
-        return ""
-    if isinstance(value, (int, float)):
-        if value < 0 or value >= 10**10 or (isinstance(value, float) and not value.is_integer()):
-            return ""
-        value = str(int(value))
-        if re.fullmatch(r"0{4}|0{6}|0{8}|0{10}", number_format):
-            value = value.zfill(len(number_format))
-    hs = re.sub(r"\s+", "", cell_text(value))
-    return hs if len(hs) in HS_LENGTHS and re.fullmatch(r"[0-9]+", hs) else ""
+@st.cache_data(show_spinner=False)
+def read_reference(raw):
+    wb = load_workbook(
+        BytesIO(raw), read_only=True, data_only=True
+    )
 
+    ws = wb["ALL HS"] if "ALL HS" in wb.sheetnames else wb.active
 
-def annex_matches(hs, codes):
-    results = []
-    for entry in codes:
-        if hs.startswith(entry.prefix):
-            results.append(entry.label)
-        elif any(hs.startswith(prefix) for prefix in entry.successors):
-            results.append(f"{entry.label} (correspondance)")
-        elif any(prefix.startswith(hs) for prefix in (entry.prefix, *entry.successors)):
-            results.append(f"{entry.label} (code à préciser)")
-    return "\n".join(results)
+    headers = None
+    records = set()
+    risks = defaultdict(set)
+    controls = defaultdict(set)
 
+    for row in ws.iter_rows(values_only=True):
+        if headers is None:
+            labels = [normalize(x) for x in row]
 
-def http_url(value):
-    url = cell_text(value)
-    if url.lower().startswith("www."):
-        url = f"https://{url}"
-    if not url or any(char.isspace() or ord(char) < 32 for char in url):
-        return ""
-    try:
-        parts = urlsplit(url)
-        if parts.scheme in {"http", "https"} and parts.hostname:
-            return url
-    except ValueError:
-        pass
-    return ""
+            if "DESCRIPTION EN" in labels and "HS CODE" in labels:
+                headers = {
+                    name: i for i, name in enumerate(labels)
+                }
+            continue
 
+        def get(name):
+            i = headers.get(name)
+            return row[i] if i is not None and i < len(row) else None
 
-def product_link(cached_cell, formula_cell):
-    if formula_cell.hyperlink:
-        url = http_url(formula_cell.hyperlink.target)
-        if url:
-            return url
-    if isinstance(formula_cell.value, str):
-        match = HYPERLINK_FORMULA.match(formula_cell.value)
-        if match:
-            return http_url(match[1].replace('""', '"'))
-    return http_url(cached_cell.value)
+        d = clean(get("DESCRIPTION EN"))
+        h = hs(get("HS CODE"))
+        m = clean(get("MATERIAL"))
+        r = clean(get("NIVEAU DE RISQUE"))
 
+        if not h:
+            continue
 
-def find_end_row(sheet):
-    for row in range(FIRST_ITEM_ROW, sheet.max_row + 1):
-        if TOTAL_LABEL.fullmatch(cell_text(sheet.cell(row, 2).value)):
-            return row
-    return sheet.max_row + 1
+        if r:
+            risks[h].add(r)
 
+        for col in [
+            "CONTRÔLE", "CONTROLE", "CONTROL",
+            "CONTRÔLÉ", "CONTROLLED"
+        ]:
+            c = clean(get(col))
+            if c:
+                controls[h].add(c)
 
-def merged_anchors(sheet, end):
-    anchors = {}
-    for area in sheet.merged_cells.ranges:
-        if area.min_col == area.max_col and area.min_col in INVOICE_COLUMNS:
-            for row in range(max(FIRST_ITEM_ROW, area.min_row), min(end, area.max_row + 1)):
-                anchors[row, area.min_col] = area.min_row
-    return anchors
+        if d:
+            records.add((d, h, m, r))
 
+    wb.close()
 
-def scan_invoice(data, filename):
-    # Le classeur des valeurs lit les résultats calculés. Le second permet de
-    # récupérer les liens Excel, y compris HYPERLINK() avec une URL littérale.
-    values_book = load_workbook(io.BytesIO(data), data_only=True)
-    links_book = None
-    try:
-        invoice_sheet = next(
-            (name for name in values_book.sheetnames if name.strip().casefold() == "invoice"),
-            None,
-        )
-        if invoice_sheet is None:
-            raise ValueError("Onglet INVOICE introuvable.")
-        sheet = values_book[invoice_sheet]
-        links_book = load_workbook(io.BytesIO(data), data_only=False)
-        links_sheet = links_book[invoice_sheet]
-        end = find_end_row(sheet)
-        anchors = merged_anchors(sheet, end)
-        hits = {}
-        checked = 0
-        warnings = []
-        for row in range(FIRST_ITEM_ROW, end):
-            english, hs_cell, chinese, material, link_cell = [
-                sheet.cell(anchors.get((row, col), row), col)
-                for col in INVOICE_COLUMNS
-            ]
-            hs = clean_hs(hs_cell.value, hs_cell.number_format)
-            if not hs:
-                if english.value or chinese.value or hs_cell.value is not None:
-                    warnings.append(f"C{row}")
-                continue
-            checked += 1
-            eudr = annex_matches(hs, EUDR_CODES)
-            eutr = annex_matches(hs, EUTR_CODES)
-            if eudr or eutr:
-                link = product_link(link_cell, links_sheet[link_cell.coordinate])
-                result = (hs, cell_text(english.value), cell_text(chinese.value),
-                          cell_text(material.value), link, eudr, eutr, filename)
-                hits[result] = None
-        return list(hits), checked, warnings
-    finally:
-        values_book.close()
-        if links_book is not None:
-            links_book.close()
+    if not headers or not records:
+        raise ValueError("Base All_HS non reconnue.")
 
+    return sorted(records), dict(risks), dict(controls)
 
-def export_excel(rows):
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "Contrôle EUDR EUTR"
-    sheet.append(OUT_COLUMNS)
-    for result in rows:
-        sheet.append(result)
-    sheet.freeze_panes = "B2"
-    sheet.auto_filter.ref = sheet.dimensions
-    sheet.sheet_view.showGridLines = False
-    sheet.row_dimensions[1].height = 30
-    for column, width in enumerate((16, 40, 35, 28, 44, 32, 34, 30), start=1):
-        sheet.column_dimensions[get_column_letter(column)].width = width
-    for cell in sheet[1]:
-        cell.fill = PatternFill("solid", fgColor="17394B")
-        cell.font = Font(bold=True, color="FFFFFF")
-        cell.alignment = Alignment(vertical="center", wrap_text=True)
-    for row in sheet.iter_rows(min_row=2, max_row=sheet.max_row):
-        for cell in row:
-            # Empêche Excel d'interpréter le texte d'une facture comme formule.
-            cell.data_type = "s"
-            cell.number_format = "@"
-            cell.alignment = Alignment(vertical="center", wrap_text=True)
-        _, _, _, _, link, eudr, eutr, _ = row
-        for cell in (eudr, eutr):
-            if cell.value:
-                cell.fill = PatternFill("solid", fgColor="FFF1C7")
-        if link.value:
-            link.hyperlink = link.value
-            link.font = Font(color="0563C1", underline="single")
-        rule_lines = max(len(eudr.value.splitlines()), len(eutr.value.splitlines()), 1)
-        sheet.row_dimensions[row[0].row].height = max(31, rule_lines * 16)
-    notes = workbook.create_sheet("Sources")
-    notes.column_dimensions["A"].width = 110
-    for line in (
-        "EUDR : caoutchouc naturel, soja, bois, pâte, papier, carton et articles en bois sélectionnés.",
-        "EUTR : annexe historique. « correspondance » indique un rapprochement avec un code actuel.",
-        "ex : seule la partie décrite dans l’annexe est visée. Confirmer matière, état et usage.",
-        "Code à préciser : le code de la facture est plus court que l’entrée de l’annexe.",
-        "Le rapprochement de codes sert au tri. L’obligation DDS dépend du produit et de la date.",
+@st.cache_data(show_spinner=False)
+def read_invoice(raw, sheet):
+    wb = load_workbook(BytesIO(raw), data_only=True)
+    ws = wb[sheet]
+
+    rows = []
+    group = -1
+    groups = {}
+    totals = None
+
+    for i, values in enumerate(
+        ws.iter_rows(min_row=20, max_col=13, values_only=True),
+        start=20
     ):
-        notes.append([line])
-    for title, url in (("Annexe I EUDR", EUDR_ANNEX), ("Annexe EUTR", EUTR_ANNEX),
-                       ("Correspondances SH 2017–2022 (OMD)", HS_CORRELATIONS)):
-        notes.append([title])
-        cell = notes.cell(notes.max_row, 1)
-        cell.hyperlink = url
-        cell.style = "Hyperlink"
-    output = io.BytesIO()
-    workbook.save(output)
-    workbook.close()
+        v = list(values)
+
+        if normalize(v[1]) in ["SUM", "TOTAL", "GRAND TOTAL"]:
+            totals = v[7:12]
+            break
+
+        if not any(x is not None for x in v):
+            continue
+
+        if not clean(v[1]):
+            if any(clean(v[j]) for j in [2, 7, 8, 9, 10, 11]):
+                raise ValueError(f"Description absente ligne {i}")
+            continue
+
+        if not clean(v[2]):
+            raise ValueError(f"HS absent ligne {i}")
+
+        try:
+            if clean(v[7]):
+                n = dec(v[7])
+
+                if n <= 0 or n != int(n):
+                    raise ValueError()
+
+                group += 1
+                groups[group] = int(n)
+
+            elif group < 0:
+                raise ValueError()
+
+            pieces = dec(v[8])
+
+            if pieces <= 0 or pieces != int(pieces):
+                raise ValueError()
+
+            v[2] = hs(v[2])
+            v[3] = dec(v[3])
+            v[7] = groups[group] if clean(v[7]) else 0
+            v[8] = int(pieces)
+
+            for j in [9, 10, 11]:
+                v[j] = dec(v[j])
+
+            if min(v[3], v[9], v[10], v[11]) < 0:
+                raise ValueError()
+
+            if v[11] < v[10]:
+                raise ValueError()
+
+        except Exception:
+            raise ValueError(
+                f"Vérifier cartons, pièces, valeur et poids ligne {i}."
+            )
+
+        item = dict(zip(COLS, v))
+        item["Group"] = group
+        item["Source"] = i
+        rows.append(item)
+
+    wb.close()
+
+    if not rows:
+        raise ValueError("Aucun article trouvé à partir de la ligne 20.")
+
+    return rows, groups, totals
+
+def split_amount(value, allocations, digits=2):
+    value = Decimal(str(value))
+    digits = max(digits, -value.as_tuple().exponent)
+    unit = Decimal(1).scaleb(-digits)
+
+    total = sum(allocations)
+    result = []
+    cumulative = 0
+    previous = Decimal(0)
+
+    for count in allocations:
+        cumulative += count
+        target = (
+            value * cumulative / total
+        ).quantize(unit, rounding=ROUND_HALF_UP)
+
+        result.append(target - previous)
+        previous = target
+
+    return result
+
+def make_excel(raw, sheet, items, title):
+    source = load_workbook(BytesIO(raw), data_only=True)[sheet]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "INVOICE"
+
+    for row in source.iter_rows(
+        min_row=1, max_row=19, max_col=13
+    ):
+        for c in row:
+            t = ws.cell(c.row, c.column, c.value)
+            t.font = copy(c.font)
+            t.fill = copy(c.fill)
+            t.border = copy(c.border)
+            t.alignment = copy(c.alignment)
+            t.number_format = c.number_format
+
+    for merged in source.merged_cells.ranges:
+        if merged.max_row <= 19 and merged.max_col <= 13:
+            ws.merge_cells(str(merged))
+
+    for i in range(1, 20):
+        ws.row_dimensions[i].height = source.row_dimensions[i].height
+
+    widths = [10, 32, 17, 15, 23, 24, 20, 12, 12, 18, 16, 16, 35]
+
+    for i, width in enumerate(widths, 1):
+        ws.column_dimensions[chr(64 + i)].width = width
+
+    for i, item in enumerate(items, 20):
+        for j, key in enumerate(COLS, 1):
+            value = item[key]
+
+            if isinstance(value, Decimal):
+                value = float(value)
+
+            if key == "Article":
+                value = i - 19
+
+            if key == "Cartons" and value == 0:
+                value = None
+
+            cell = ws.cell(i, j, value)
+
+            if isinstance(value, str):
+                cell.data_type = "s"
+
+            template = source.cell(item["Source"], j)
+            cell.font = copy(template.font)
+            cell.fill = copy(template.fill)
+            cell.border = copy(template.border)
+            cell.alignment = Alignment(
+                vertical="center", wrap_text=True
+            )
+
+            if key == "HS":
+                cell.number_format = "@"
+
+            if key in ["Value", "Net", "Gross", "Unit price"]:
+                cell.number_format = "#,##0.00####"
+
+        ws.row_dimensions[i].height = 36
+
+    last = 20 + len(items)
+    ws.cell(last, 2, "SUM")
+
+    for j, key in enumerate(COLS[7:12], 8):
+        ws.cell(last, j, float(sum(x[key] for x in items)))
+        ws.cell(last, j).number_format = (
+            "#,##0" if j in [8, 9] else "#,##0.00####"
+        )
+
+    for c in ws[last]:
+        c.fill = PatternFill("solid", fgColor="183B61")
+        c.font = Font(bold=True, color="FFFFFF")
+
+    ws.cell(last + 2, 2, title)
+    ws.cell(last + 2, 2).font = Font(bold=True)
+
+    ws.freeze_panes = "D20"
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.print_area = f"A1:L{last + 2}"
+
+    output = BytesIO()
+    wb.save(output)
     return output.getvalue()
 
+with st.sidebar:
+    st.header("📂 Fichiers")
 
-def main():
-    import streamlit as st
-
-    logo = str(LOGO_PATH) if LOGO_PATH.is_file() else None
-    st.set_page_config(page_title="Contrôle HS • EUDR / EUTR", page_icon=logo, layout="wide")
-    if logo:
-        st.sidebar.image(logo, width=200)
-    st.sidebar.markdown("### Athina Logistics")
-    st.sidebar.caption("Global Access")
-    st.sidebar.markdown("### Contrôle des factures")
-    st.sidebar.markdown(f"[Annexe I EUDR]({EUDR_ANNEX})")
-    st.sidebar.markdown(f"[Annexe EUTR]({EUTR_ANNEX})")
-    st.title("Contrôle HS · EUDR / EUTR")
-    st.caption("Caoutchouc naturel, soja, bois, pâte, papier, carton et articles en bois sélectionnés.")
-    uploads = st.file_uploader("Factures Excel (.xlsx)", type=["xlsx"], accept_multiple_files=True)
-    if not uploads:
-        return
-
-    results = {}
-    summary = []
-    for upload in uploads:
-        try:
-            rows, checked, warnings = scan_invoice(upload.getvalue(), upload.name)
-        except Exception as error:
-            st.error(f"{upload.name} — impossible de lire la facture ({error}).")
-            continue
-        results.update(dict.fromkeys(rows))
-        summary.append({"Facture": upload.name, "Lignes HS lues": checked, "Résultats uniques": len(rows)})
-        if warnings:
-            remainder = "…" if len(warnings) > 10 else ""
-            st.warning(f"{upload.name} — HS absent ou invalide sur {len(warnings)} ligne(s) : "
-                       f"{', '.join(warnings[:10])}{remainder}")
-    if not summary:
-        return
-
-    rows = [(*row[:-1], invoice_reference(row[-1])) for row in results]
-    st.dataframe(summary, hide_index=True)
-    st.subheader(f"{len(rows)} ligne(s) unique(s) à vérifier")
-    if rows:
-        st.caption("« ex » : vérifier le produit. « code à préciser » : vérifier la sous-position.")
-        st.dataframe(
-            [dict(zip(OUT_COLUMNS, row)) for row in rows],
-            hide_index=True,
-            column_config={"Lien": st.column_config.LinkColumn("Lien")},
-        )
-    else:
-        st.info("Aucun des codes lus ne correspond aux listes sélectionnées.")
-    st.download_button(
-        "Télécharger le récapitulatif Excel",
-        export_excel(rows),
-        file_name="Recap_EUDR_EUTR.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    invoice = st.file_uploader(
+        "Facture OG", type=["xlsx"]
     )
 
+    reference = st.file_uploader(
+        "Base All_HS_2026", type=["xlsx"]
+    )
 
-if __name__ == "__main__":
-    main()
+    st.divider()
+
+    number_suggestions = st.slider(
+        "Nombre de suggestions", 3, 10, 5
+    )
+
+    threshold = st.slider(
+        "Similarité minimale (%)", 0, 100, 55
+    )
+
+if not invoice:
+    st.info("Charge ta facture OG dans le menu de gauche.")
+    st.stop()
+
+raw = invoice.getvalue()
+
+if reference:
+    ref_raw = reference.getvalue()
+elif Path("All_HS_2026.xlsx").exists():
+    ref_raw = Path("All_HS_2026.xlsx").read_bytes()
+else:
+    st.info("Charge également la base All_HS_2026.xlsx.")
+    st.stop()
+
+try:
+    book = load_workbook(BytesIO(raw), read_only=True)
+    names = book.sheetnames
+    book.close()
+
+    sheet = st.sidebar.selectbox(
+        "Feuille de facture",
+        names,
+        index=names.index("INVOICE") if "INVOICE" in names else 0
+    )
+
+    with st.spinner("Analyse des fichiers…"):
+        records, risks, controls = read_reference(ref_raw)
+        rows, groups, totals = read_invoice(raw, sheet)
+
+except Exception as error:
+    st.error(str(error))
+    st.stop()
+
+uid = hashlib.sha256(
+    raw + ref_raw + sheet.encode()
+).hexdigest()[:16]
+
+st.header("1. Facture originale")
+
+metrics = st.columns(5)
+metrics[0].metric("Articles", len(rows))
+metrics[1].metric("Cartons", sum(groups.values()))
+metrics[2].metric("Pièces", sum(x["Pieces"] for x in rows))
+metrics[3].metric("Net kg", f'{sum(x["Net"] for x in rows):,.2f}')
+metrics[4].metric("Brut kg", f'{sum(x["Gross"] for x in rows):,.2f}')
+
+st.write(f'**Valeur totale** {sum(x["Value"] for x in rows):,.4f}')
+
+if totals:
+    for key, original in zip(COLS[7:12], totals):
+        if clean(original):
+            try:
+                difference = abs(
+                    sum(x[key] for x in rows) - dec(original)
+                )
+                if difference > Decimal("0.01"):
+                    st.error(
+                        f"Écart avec le total original pour {key} "
+                        f"({difference}). Vérifier la facture."
+                    )
+                    st.stop()
+            except Exception:
+                st.warning(f"Total {key} non vérifiable.")
+
+def show_risk(code):
+    values = risks.get(code, set())
+    return " / ".join(
+        risk_icon(v) + " " + v for v in sorted(values)
+    ) or "⚪ Non renseigné"
+
+def show_control(code):
+    return " / ".join(
+        sorted(controls.get(code, set()))
+    ) or "Non renseigné"
+
+preview = []
+
+for x in rows:
+    preview.append({
+        "Ligne": x["Source"],
+        "Description": x["Description"],
+        "HS": x["HS"],
+        "Risque": show_risk(x["HS"]),
+        "Contrôle historique": show_control(x["HS"]),
+        "Matière": x["Material"],
+        "Cartons": x["Cartons"],
+        "Pièces": x["Pieces"],
+        "Net": float(x["Net"]),
+        "Brut": float(x["Gross"])
+    })
+
+st.dataframe(preview, use_container_width=True, hide_index=True)
+
+if not controls:
+    st.warning(
+        "Aucune colonne explicite d'historique de contrôle détectée. "
+        "Les niveaux de risque restent affichés."
+    )
+
+st.header("2. Vérification et correction des articles")
+
+st.caption(
+    "Les suggestions sont basées sur le texte. "
+    "Vérifie la nature, la matière et la fonction du produit avant "
+    "de modifier son classement tarifaire."
+)
+
+lookup = defaultdict(list)
+
+for record in records:
+    lookup[normalize(record[0])].append(record)
+
+choices = list(lookup)
+corrected = []
+
+for x in rows:
+    item = x.copy()
+    query = normalize(x["Description"])
+
+    matches = process.extract(
+        query,
+        choices,
+        scorer=fuzz.WRatio,
+        limit=30,
+        score_cutoff=threshold
+    )
+
+    candidates = []
+
+    for name, score, _ in matches:
+        for record in lookup[name]:
+            material_score = fuzz.ratio(
+                normalize(x["Material"]),
+                normalize(record[2])
+            )
+
+            candidates.append(
+                (score, material_score, record)
+            )
+
+    candidates.sort(
+        key=lambda z: (z[0], z[1]), reverse=True
+    )
+
+    options = {
+        f'Original • {x["Description"]} • {x["HS"]}':
+        (x["Description"], x["HS"])
+    }
+
+    seen = set()
+
+    for score, _, (d, h, m, risk) in candidates:
+        if (d, h) in seen:
+            continue
+
+        seen.add((d, h))
+
+        label = (
+            f"{score:.0f}% | {d} | {h} | "
+            f"{m} | {risk_icon(risk)} {risk}"
+        )
+
+        options[label] = (d, h)
+
+        if len(seen) >= number_suggestions:
+            break
+
+    with st.expander(
+        f'{x["Article"]} — {x["Description"]} | '
+        f'{x["HS"]} | {show_risk(x["HS"])}'
+    ):
+        st.write(
+            f'Matière : {x["Material"]} · '
+            f'Description CN : {x["Chinese"]}'
+        )
+
+        selected = st.selectbox(
+            "Correspondance All_HS",
+            list(options),
+            key=f'{uid}_select_{x["Source"]}'
+        )
+
+        d, h = options[selected]
+
+        manual = st.checkbox(
+            "Correction manuelle",
+            key=f'{uid}_manual_{x["Source"]}'
+        )
+
+        if manual:
+            d = st.text_input(
+                "Description EN", d,
+                key=f'{uid}_desc_{x["Source"]}'
+            )
+
+            h = st.text_input(
+                "HS Code", h,
+                key=f'{uid}_hs_{x["Source"]}'
+            )
+
+        item["Description"] = clean(d)
+        item["HS"] = hs(h)
+
+        st.write("Risque du HS retenu", show_risk(item["HS"]))
+        st.write("Historique", show_control(item["HS"]))
+
+    corrected.append(item)
+
+changes = [
+    {
+        "Article": a["Article"],
+        "Ancienne description": a["Description"],
+        "Nouvelle description": b["Description"],
+        "Ancien HS": a["HS"],
+        "Nouveau HS": b["HS"]
+    }
+    for a, b in zip(rows, corrected)
+    if a["Description"] != b["Description"] or a["HS"] != b["HS"]
+]
+
+st.info(f"{len(changes)} article(s) modifié(s).")
+
+if changes:
+    st.dataframe(changes, hide_index=True, use_container_width=True)
+
+for x in corrected:
+    if not x["Description"] or not re.fullmatch(r"\d{10}", x["HS"]):
+        st.error(f'Vérifier le HS ou la description article {x["Article"]}.')
+        st.stop()
+
+st.download_button(
+    "📥 Facture OG corrigée",
+    make_excel(raw, sheet, corrected, "OG CORRIGÉE"),
+    "OG_corrigee.xlsx"
+)
+
+st.header("3. Répartition des cartons")
+
+n = st.number_input(
+    "Combien de factures souhaites-tu créer ?",
+    min_value=1,
+    max_value=sum(groups.values()),
+    value=min(2, sum(groups.values())),
+    step=1,
+    key=f"{uid}_number"
+)
+
+invoice_cols = [f"Facture {i+1}" for i in range(n)]
+allocation_rows = []
+shared = []
+
+for g, count in groups.items():
+    members = [x for x in corrected if x["Group"] == g]
+
+    descriptions = " + ".join(
+        str(x["Description"]) for x in members
+    )
+
+    if len(members) > 1:
+        shared.append(descriptions)
+
+    r = {
+        "Groupe": g + 1,
+        "Articles": descriptions,
+        "Mark": clean(members[0]["Mark"]),
+        "Disponible": count
+    }
+
+    for col in invoice_cols:
+        r[col] = 0
+
+    allocation_rows.append(r)
+
+if shared:
+    st.warning(
+        "Certaines lignes ont une cellule cartons vide. "
+        "Elles sont regroupées avec la ligne précédente."
+    )
+
+    with st.expander("Voir les cartons partagés"):
+        for s in shared:
+            st.write(s)
+
+    confirmed = st.checkbox(
+        "Je confirme les regroupements de cartons.",
+        key=f"{uid}_shared"
+    )
+
+    if not confirmed:
+        st.stop()
+
+auto_last = st.checkbox(
+    "Affecter automatiquement le solde à la dernière facture",
+    value=True,
+    key=f"{uid}_auto"
+)
+
+editable_cols = invoice_cols[:-1] if auto_last else invoice_cols
+
+initial = pd.DataFrame(allocation_rows)
+fixed = ["Groupe", "Articles", "Mark", "Disponible"]
+
+edited = st.data_editor(
+    initial[fixed + editable_cols],
+    disabled=fixed,
+    hide_index=True,
+    use_container_width=True,
+    height=550,
+    key=f"{uid}_allocation_{n}_{auto_last}",
+    column_config={
+        col: st.column_config.NumberColumn(
+            min_value=0,
+            step=1,
+            required=True,
+            format="%d"
+        )
+        for col in editable_cols
+    }
+)
+
+allocations = {}
+remaining = []
+invalid = False
+
+for i, r in edited.iterrows():
+    values = [r[c] for c in editable_cols]
+
+    if any(pd.isna(v) or v < 0 or int(v) != v for v in values):
+        st.error("Les cartons doivent être des entiers positifs ou nuls.")
+        st.stop()
+
+    values = [int(v) for v in values]
+    balance = groups[i] - sum(values)
+
+    if auto_last:
+        values.append(max(0, balance))
+        balance = groups[i] - sum(values)
+
+    allocations[i] = values
+    remaining.append(balance)
+
+    if balance != 0:
+        invalid = True
+
+summary = initial[fixed].copy()
+
+for j, col in enumerate(invoice_cols):
+    summary[col] = [allocations[g][j] for g in groups]
+
+summary["Restant"] = remaining
+
+st.subheader("Suivi de la répartition")
+
+st.dataframe(
+    summary,
+    hide_index=True,
+    use_container_width=True
+)
+
+a, b, c = st.columns(3)
+a.metric("Total cartons", sum(groups.values()))
+b.metric("À répartir", sum(max(0, v) for v in remaining))
+c.metric("En dépassement", sum(max(0, -v) for v in remaining))
+
+if invalid:
+    st.error("Corrige les cartons restants ou en dépassement.")
+    st.stop()
+
+outputs = [[] for _ in range(n)]
+
+for x in corrected:
+    alloc = allocations[x["Group"]]
+
+    pieces = split_amount(x["Pieces"], alloc, 0)
+    net = split_amount(x["Net"], alloc, 2)
+
+    packaging = split_amount(
+        x["Gross"] - x["Net"], alloc, 2
+    )
+
+    values = split_amount(
+        x["Value"], [int(p) for p in pieces], 4
+    )
+
+    for i, cartons in enumerate(alloc):
+        if cartons == 0:
+            continue
+
+        if pieces[i] <= 0:
+            st.error(
+                f'Article {x["Article"]} : cette répartition produit '
+                "une ligne sans pièce. Modifier la répartition."
+            )
+            st.stop()
+
+        item = x.copy()
+        item["Cartons"] = cartons if x["Cartons"] else 0
+        item["Pieces"] = int(pieces[i])
+        item["Net"] = net[i]
+        item["Gross"] = net[i] + packaging[i]
+        item["Value"] = values[i]
+
+        outputs[i].append(item)
+
+if any(not items for items in outputs):
+    st.warning("Au moins une facture est vide.")
+    st.stop()
+
+for key in ["Cartons", "Pieces", "Net", "Gross", "Value"]:
+    before = sum(x[key] for x in corrected)
+    after = sum(x[key] for items in outputs for x in items)
+
+    if before != after:
+        st.error(f"Erreur de conservation du total {key}.")
+        st.stop()
+
+st.header("4. Résultats et téléchargement")
+
+recap = []
+
+for i, items in enumerate(outputs):
+    recap.append({
+        "Facture": i + 1,
+        "Articles": len(items),
+        "Cartons": sum(x["Cartons"] for x in items),
+        "Pièces": sum(x["Pieces"] for x in items),
+        "Valeur": float(sum(x["Value"] for x in items)),
+        "Net kg": float(sum(x["Net"] for x in items)),
+        "Brut kg": float(sum(x["Gross"] for x in items))
+    })
+
+st.dataframe(recap, hide_index=True, use_container_width=True)
+
+st.success(
+    "Répartition complète. Les totaux cartons, pièces, "
+    "poids et valeur sont conservés."
+)
+
+st.warning(
+    "Vérifie les quantités réelles par carton, les valeurs unitaires "
+    "et les références commerciales avant utilisation douanière."
+)
+
+zip_buffer = BytesIO()
+
+with ZipFile(zip_buffer, "w", ZIP_DEFLATED) as z:
+    for i, items in enumerate(outputs):
+        filename = f"Facture_{i+1:02d}.xlsx"
+
+        data = make_excel(
+            raw, sheet, items,
+            f"Répartition {i+1}/{n}"
+        )
+
+        z.writestr(filename, data)
+
+        with st.expander(f"Facture {i+1}"):
+            st.dataframe(
+                pd.DataFrame(items)[COLS],
+                hide_index=True,
+                use_container_width=True
+            )
+
+            st.download_button(
+                f"📥 Télécharger facture {i+1}",
+                data,
+                filename,
+                key=f"{uid}_download_{i}"
+            )
+
+    report = BytesIO()
+
+    with pd.ExcelWriter(report, engine="openpyxl") as writer:
+        pd.DataFrame(recap).to_excel(
+            writer, sheet_name="Résumé", index=False
+        )
+        summary.to_excel(
+            writer, sheet_name="Répartition", index=False
+        )
+        pd.DataFrame(changes).to_excel(
+            writer, sheet_name="Corrections HS", index=False
+        )
+
+    z.writestr("Recapitulatif.xlsx", report.getvalue())
+
+st.download_button(
+    "📦 Télécharger toutes les factures ZIP",
+    zip_buffer.getvalue(),
+    "Factures.zip",
+    mime="application/zip",
+    type="primary",
+    use_container_width=True
+)
