@@ -8,7 +8,7 @@ from io import BytesIO
 from decimal import Decimal
 from openpyxl import load_workbook
 from openpyxl.styles.colors import COLOR_INDEX
-
+from step2_hs import render_step2
 
 # ============================================================
 # CONFIGURATION
@@ -1040,34 +1040,67 @@ except Exception as error:
 
 
 # ============================================================
-# ETAPE 2 - EMPLACEMENT RESERVE
+# ETAPE 2 - VERIFICATION HS
 # ============================================================
 
 if st.session_state.step == 2:
 
-    st.header(
-        tr(
-            "🔍 Étape 2 — Vérification HS",
-            "🔍 第二步 — 海关编码审核"
-        )
+    render_step2(
+
+        ALL_HS_FILE,
+
+        all_db,
+
+        taric_db,
+
+        lookup_hs
+
     )
-
-    st.info(
-        tr(
-            "Cette étape sera ajoutée dans le prochain script.",
-            "此功能将在下一步添加。"
-        )
-    )
-
-    if st.button(
-        tr("← Précédent", "← 上一步")
-    ):
-
-        st.session_state.step = 1
-        st.rerun()
 
     st.stop()
 
+
+# ============================================================
+# ETAPE 3 - EMPLACEMENT RESERVE
+# ============================================================
+
+if st.session_state.step == 3:
+
+    st.header(
+
+        tr(
+
+            "📦 Étape 3 — Répartition des factures",
+
+            "📦 第三步 — 发票拆分"
+
+        )
+
+    )
+
+    st.info(
+
+        tr(
+
+            "Cette étape sera ajoutée prochainement.",
+
+            "此功能将在下一步添加。"
+
+        )
+
+    )
+
+    if st.button(
+
+        tr("← Précédent", "← 上一步")
+
+    ):
+
+        st.session_state.step = 2
+
+        st.rerun()
+
+    st.stop()
 
 # ============================================================
 # ETAPE 1 - UPLOAD
