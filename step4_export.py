@@ -654,8 +654,8 @@ def fill_invoice_header(
         raise ValueError(tr("En-tête INVOICE non reconnu.", "无法识别发票表头。"))
 
     write_cell(ws, anchor - 2, 1, exporter["name"])
-    write_cell(ws, anchor - 1, 1,
-               "DRAFT - PROFORMA INVOICE" if draft else "PROFORMA INVOICE")
+    title = {"1": "COMMERCIAL INVOICE", "6": "PROFORMA INVOICE"}[partner["calculation_method"]]
+    write_cell(ws, anchor - 1, 1, ("DRAFT - " if draft else "") + title)
     label = clean(source.cell(anchor, 1).value)
     if not normalize_field(label).startswith("consignorname"):
         label = "Consignor Name：\n出口商名称 :"
@@ -1331,6 +1331,8 @@ def generate_excel(
 
     )
 
+    if partner["calculation_method"] == "1":
+        items = [dict(item, Link="") for item in items]
     invoice_sum = fill_invoice_articles(
 
         source_invoice,
@@ -1775,6 +1777,10 @@ def render_step4():
     used_importers = set()
 
     for index, partner in enumerate(partners):
+        if partner.get("calculation_method") not in ("1", "6"):
+            st.error(tr(f"Facture {index+1} — choisir la méthode à l’étape 3.",
+                        f"发票 {index+1} 请返回第三步选择估价方法。"))
+            st.stop()
 
         exporter = company_data(
 
@@ -1966,6 +1972,11 @@ def render_step4():
         summary.append({
 
             "Invoice No.": invoice_number,
+            tr("Méthode de calcul", "估价方法"): partner["calculation_method"],
+            tr("Type de facture", "发票类型"): (
+                "COMMERCIAL INVOICE" if partner["calculation_method"] == "1"
+                else "PROFORMA INVOICE"
+            ),
 
             tr("Exportateur", "出口商"):
 
