@@ -10,6 +10,7 @@ from openpyxl import load_workbook
 from openpyxl.styles.colors import COLOR_INDEX
 from step2_hs import render_step2
 from step3_split import render_step3
+from step4_export import render_step4
 
 # ============================================================
 # CONFIGURATION
@@ -1073,66 +1074,12 @@ if st.session_state.step == 3:
 
 
 # ============================================================
-# ETAPE 4 - EMPLACEMENT RESERVE
+# ETAPE 4 - EXPORTATION
 # ============================================================
 
 if st.session_state.step == 4:
 
-    st.header(
-
-        tr(
-
-            "📥 Exportation des factures",
-
-            "📥 发票导出"
-
-        )
-
-    )
-
-    invoices = st.session_state.get(
-        "final_invoices", []
-    )
-
-    st.success(
-
-        tr(
-
-            f"{len(invoices)} factures prêtes pour l'export.",
-
-            f"已准备好 {len(invoices)} 张发票。"
-
-        )
-
-    )
-
-    st.info(
-
-        tr(
-
-            "La génération Excel sera ajoutée à l'étape 4.",
-
-            "Excel发票生成功能将在第四步添加。"
-
-        )
-
-    )
-
-    if st.button(
-
-        tr(
-
-            "← Retour à la répartition",
-
-            "← 返回发票拆分"
-
-        )
-
-    ):
-
-        st.session_state.step = 3
-
-        st.rerun()
+    render_step4()
 
     st.stop()
 
