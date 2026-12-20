@@ -57,8 +57,8 @@ def switch_language():
 st.markdown("""
 <style>
 
-.block-container {
-    padding-top: 2rem;
+.block-container, [data-testid="stMainBlockContainer"] {
+    padding-top: 5rem !important;
     padding-bottom: 3rem;
 }
 
