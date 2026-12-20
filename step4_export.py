@@ -631,9 +631,9 @@ def fill_invoice_header(
 
         "deliveryterms": terms,
 
-        "deliverycity": "",
+        "deliverycity": partner.get("delivery_city", "Rotterdam"),
 
-        "deliverycountry": "",
+        "deliverycountry": partner.get("delivery_country", "DE"),
 
         "procedure": procedure,
 
@@ -2122,7 +2122,15 @@ def render_step4():
 
             tr("Incoterm", "运输条款"):
 
-                partner.get("terms", "CIF")
+                partner.get("terms", "CIF"),
+
+            tr("Pays de livraison", "收货国家"):
+
+                partner.get("delivery_country", "DE"),
+
+            tr("Ville de livraison", "交货城市"):
+
+                partner.get("delivery_city", "Rotterdam")
 
         })
 
