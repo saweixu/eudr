@@ -617,7 +617,7 @@ def fill_invoice_header(
 
         "invoiceno": invoice_number,
 
-        "invoicedate": "",
+        "invoicedate": partner["invoice_date"],
 
         "consigneename": importer["name"],
 
@@ -750,7 +750,7 @@ def fill_invoice_header(
 
             if value_col <= 12:
 
-                write_cell(
+                written = write_cell(
 
                     ws,
 
@@ -761,6 +761,8 @@ def fill_invoice_header(
                     value
 
                 )
+                if key.startswith("invoicedate"):
+                    written.number_format = 'dd"/"mm"/"yyyy'
 
 
 # ============================================================
@@ -1504,6 +1506,8 @@ def generate_summary(rows):
         )
 
         ws = writer.book["SUMMARY"]
+        for cell in ws["B"][1:]:
+            cell.number_format = 'dd"/"mm"/"yyyy'
 
         ws.freeze_panes = "B2"
 
@@ -1777,6 +1781,10 @@ def render_step4():
     used_importers = set()
 
     for index, partner in enumerate(partners):
+        if not partner.get("invoice_date"):
+            st.error(tr(f"Facture {index+1} — indique la date à l’étape 3.",
+                        f"发票 {index+1} 请返回第三步填写日期。"))
+            st.stop()
         if partner.get("calculation_method") not in ("1", "6"):
             st.error(tr(f"Facture {index+1} — choisir la méthode à l’étape 3.",
                         f"发票 {index+1} 请返回第三步选择估价方法。"))
@@ -1972,6 +1980,7 @@ def render_step4():
         summary.append({
 
             "Invoice No.": invoice_number,
+            tr("Date de facture", "发票日期"): partner["invoice_date"],
             tr("Méthode de calcul", "估价方法"): partner["calculation_method"],
             tr("Type de facture", "发票类型"): (
                 "COMMERCIAL INVOICE" if partner["calculation_method"] == "1"
@@ -2043,6 +2052,8 @@ def render_step4():
     st.dataframe(
 
         pd.DataFrame(summary),
+        column_config={tr("Date de facture", "发票日期"):
+                       st.column_config.DateColumn(format="DD/MM/YYYY")},
 
         hide_index=True,
 
