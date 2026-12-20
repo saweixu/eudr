@@ -858,13 +858,31 @@ def partner_selector(path, label, invoice_index, field):
 
         default = available.index(previous) + 1
 
-    def display(index):
+        def display(index):
 
         if index is None:
 
             return tr("Choisir...", "请选择...")
 
-        return company_name(available[index])
+        record = available[index]
+
+        name = company_name(record)
+
+        if field == "importer":
+
+            from step4_export import company_data
+
+            data = company_data(record)
+
+            vat = data.get("vat") or "—"
+
+            eori = data.get("eori") or "—"
+
+            return (
+                f"{name} | VAT: {vat} | EORI: {eori}"
+            )
+
+        return name
 
     selected = st.selectbox(
 
