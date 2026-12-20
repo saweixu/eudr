@@ -17,7 +17,7 @@ from step4_export import render_step4
 # ============================================================
 
 st.set_page_config(
-    page_title="Customs Invoice Manager",
+    page_title="Customs Invoice Manager POWERED by Athina Logistics",
     page_icon="📦",
     layout="wide"
 )
@@ -900,8 +900,8 @@ with left:
 
     st.title(
         tr(
-            "📦 Customs Invoice Manager",
-            "📦 海关发票管理系统"
+            "📦 Customs Invoice Manager POWERED by Athina Logistics",
+            "📦 海关发票管理系统 POWERED by Athina Logistics"
         )
     )
 
