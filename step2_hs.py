@@ -794,7 +794,7 @@ def render_step2(
         if current_position not in positions:
             current_position = positions[0]
 
-                def article_label(i):
+        def article_label(i):
 
             item = corrected[i]
 
