@@ -651,6 +651,7 @@ def group_articles(articles):
 
     groups = {}
 
+    # Identifier les cartons mixtes
     shared_groups = {
         x["CartonGroup"]
         for x in articles
@@ -659,35 +660,29 @@ def group_articles(articles):
 
     for article in articles:
 
-        link = clean(article["Link"])
+        # Colonne M absente ou vide = chaîne vide
+        link = clean(article.get("Link", ""))
 
+        # Conditions de regroupement
         can_merge = (
-
-            link.lower() not in {
-                "", "/", "-", "n/a", "none", "无"
-            }
-
-            and bool(article["HS"])
-
+            bool(article["HS"])
+            and bool(article["Description"])
             and bool(article["Chinese"])
-
             and article["CartonGroup"] not in shared_groups
-
         )
 
         if can_merge:
 
             key = (
-
                 article["HS"],
                 normalize(article["Description"]),
                 normalize(article["Chinese"]),
                 link
-
             )
 
         else:
 
+            # Protection des cartons mixtes
             key = ("individual", article["ExcelRow"])
 
         if key not in groups:
@@ -705,22 +700,29 @@ def group_articles(articles):
 
             item = groups[key]
 
+            # Addition des quantités et valeurs
             for field in [
-                "Cartons", "Pieces", "Value", "Net", "Gross"
+                "Cartons",
+                "Pieces",
+                "Value",
+                "Net",
+                "Gross"
             ]:
-
                 item[field] += article[field]
 
+            # Conserver les différentes matières
             item["Material"] = add_unique(
                 item["Material"],
                 article["Material"]
             )
 
+            # Conserver les différents marks
             item["Mark"] = add_unique(
                 item["Mark"],
                 article["Mark"]
             )
 
+            # Conserver la traçabilité
             item["OriginalArticles"].append(
                 article["Article"]
             )
@@ -735,17 +737,18 @@ def group_articles(articles):
 
             item["MergedCount"] += 1
 
-            if len(set(item["OriginalPrices"])) > 1:
-
-                item["UnitPrice"] = (
-                    item["Value"] / item["Pieces"]
-                )
-
     result = list(groups.values())
 
     for index, item in enumerate(result, start=1):
 
         item["Article"] = index
+
+        # Recalcul de la valeur unitaire moyenne pondérée
+        if item["MergedCount"] > 1 and item["Pieces"] > 0:
+
+            item["UnitPrice"] = (
+                item["Value"] / Decimal(item["Pieces"])
+            )
 
     return result
 
