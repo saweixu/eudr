@@ -894,18 +894,37 @@ def build_table(articles):
 # EN-TETE
 # ============================================================
 
-left, right = st.columns([5, 1])
+logo_path = ROOT / "logo.png"
 
-with left:
-
-    st.title(
-        tr(
-            "📦 Customs Invoice Manager POWERED by Athina Logistics",
-            "📦 海关发票管理系统 POWERED by Athina Logistics"
-        )
+if logo_path.is_file():
+    logo_col, title_col, lang_col = st.columns(
+        [1, 6, 1.2], vertical_alignment="center"
+    )
+    with logo_col:
+        st.image(str(logo_path), width=95)
+else:
+    title_col, lang_col = st.columns(
+        [7, 1.2], vertical_alignment="center"
     )
 
-with right:
+with title_col:
+    title = tr("Customs Invoice Manager", "海关发票管理系统")
+    st.markdown(
+        f"""
+        <div style="line-height:1.3;">
+            <div role="heading" aria-level="1"
+                 style="font-size:clamp(23px,3vw,32px);font-weight:700;margin-bottom:5px;">
+                {title}
+            </div>
+            <div style="font-size:13px;font-weight:500;color:#8492A6;letter-spacing:1.5px;">
+                POWERED BY <strong>Athina Logistics</strong>
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+with lang_col:
 
     st.button(
         "🇨🇳 中文"
