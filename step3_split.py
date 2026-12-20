@@ -1961,8 +1961,10 @@ def render_step3():
                 {
 
                     "exporter": None,
-
-                    "importer": None
+                    "importer": None,
+                    "currency": "EUR",
+                    "procedure": "4200",
+                    "terms": "CIF"
 
                 }
 
