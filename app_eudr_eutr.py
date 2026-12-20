@@ -1094,13 +1094,6 @@ st.header(
     )
 )
 
-st.caption(
-    tr(
-        "Extraction à partir de la ligne 20 • Colonnes A à M",
-        "从第20行开始提取 • A至M列"
-    )
-)
-
 uploaded = st.file_uploader(
 
     tr(
