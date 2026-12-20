@@ -858,7 +858,7 @@ def partner_selector(path, label, invoice_index, field):
 
         default = available.index(previous) + 1
 
-        def display(index):
+    def display(index):
 
         if index is None:
 
