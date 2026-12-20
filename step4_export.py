@@ -2202,15 +2202,7 @@ def render_step4():
 
             invoice_number = f"{container}-{index+1}"
 
-            filename = (
-
-                f"DRAFT_{invoice_number}.xlsx"
-
-                if draft
-
-                else f"{invoice_number}.xlsx"
-
-            )
+            filename = f"{invoice_number}.xlsx"
 
             content = generate_excel(
 
@@ -2310,15 +2302,7 @@ def render_step4():
 
             data=zip_buffer.getvalue(),
 
-            file_name=(
-
-                f"DRAFT_{container}_Invoices.zip"
-
-                if draft
-
-                else f"{container}_Invoices.zip"
-
-            ),
+            file_name=f"{container}_Invoices.zip",
 
             mime="application/zip",
 
