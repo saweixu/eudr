@@ -880,18 +880,6 @@ def build_table(articles):
             tr("Lignes regroupées", "合并行数"):
                 x["MergedCount"],
 
-            tr("Lignes Excel", "原始Excel行号"):
-                ", ".join(map(str, x["OriginalRows"])),
-
-            tr("Statut TARIC", "TARIC状态"):
-                x["TaricStatus"],
-
-            tr("Type de mesure", "措施类型"):
-                x["Measure"],
-
-            tr("Source duty", "关税来源"):
-                x["DutySource"]
-
         })
 
     return pd.DataFrame(result)
@@ -1013,10 +1001,6 @@ except Exception as error:
     st.error(str(error))
     st.stop()
 
-
-with st.expander(
-    tr("🗄️ Bases de données", "🗄️ 数据库")
-):
 
     d1, d2, d3 = st.columns(3)
 
@@ -1408,91 +1392,6 @@ if shared_rows:
         + ", ".join(map(str, shared_rows))
 
     )
-
-
-# ============================================================
-# ALERTES DOUANIERES
-# ============================================================
-
-st.subheader(
-
-    tr(
-        "⚠️ Alertes douanières",
-        "⚠️ 海关风险提示"
-    )
-
-)
-
-invalid = sum(
-    not x["Valid"] for x in articles
-)
-
-controlled = sum(
-    x["Controlled"] is True for x in articles
-)
-
-antidumping = sum(
-    bool(x["Antidumping"]) for x in articles
-)
-
-eudr = sum(
-    bool(x["EUDR"]) for x in articles
-)
-
-eutr = sum(
-    bool(x["EUTR"]) for x in articles
-)
-
-cbam = sum(
-    bool(x["CBAM"]) for x in articles
-)
-
-a1, a2, a3 = st.columns(3)
-
-a1.metric(
-    tr("🔴 HS invalides", "🔴 无效编码"),
-    invalid
-)
-
-a2.metric(
-    tr("🟡 Déjà contrôlés", "🟡 已查验"),
-    controlled
-)
-
-a3.metric(
-    tr("🔴 Antidumping", "🔴 反倾销"),
-    antidumping
-)
-
-a4, a5, a6 = st.columns(3)
-
-a4.metric("🌳 EUDR", eudr)
-
-a5.metric("🪵 EUTR", eutr)
-
-a6.metric("🏭 CBAM", cbam)
-
-st.caption(
-    tr(
-        "Comptage par ligne après regroupement. "
-        "Les données proviennent des deux bases locales.",
-        "按合并后的商品行数统计。数据来自本地数据库。"
-    )
-)
-
-
-# ============================================================
-# FILTRES
-# ============================================================
-
-st.divider()
-
-st.subheader(
-    tr(
-        "📋 Résultats de l'extraction",
-        "📋 商品提取结果"
-    )
-)
 
 filters = {
 
