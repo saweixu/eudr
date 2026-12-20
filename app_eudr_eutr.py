@@ -790,13 +790,13 @@ def build_table(articles):
     for x in articles:
 
         if x["Controlled"] is True:
-    control = tr("🟡 Déjà contrôlé", "🟡 已查验")
+            control = tr("🟡 Déjà contrôlé", "🟡 已查验")
 
         elif x["Controlled"] is False:
-    control = tr("🟢 Jamais contrôlé", "🟢 从未查验")
+            control = tr("🟢 Jamais contrôlé", "🟢 从未查验")
 
         else:
-    control = tr("⚪ Inconnu", "⚪ 未知")
+            control = tr("Inconnu", "未知")
 
         status = (
             "✅ " + x["Source"]
