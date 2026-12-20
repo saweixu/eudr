@@ -643,9 +643,24 @@ def fill_invoice_header(
 
     importer_section = False
 
-    title_written = False
+    # Les deux lignes de titre précèdent Consignor Name.
+    anchor = next((
+        r for r in range(1, header_row)
+        if normalize_field(source.cell(r, 1).value).startswith("consignorname")
+        or any(normalize_field(source.cell(r, c).value).startswith("invoiceno")
+               for c in range(7, 13))
+    ), None)
+    if not anchor or anchor < 3:
+        raise ValueError(tr("En-tête INVOICE non reconnu.", "无法识别发票表头。"))
 
-    invoice_title_written = False
+    write_cell(ws, anchor - 2, 1, exporter["name"])
+    write_cell(ws, anchor - 1, 1,
+               "DRAFT - PROFORMA INVOICE" if draft else "PROFORMA INVOICE")
+    label = clean(source.cell(anchor, 1).value)
+    if not normalize_field(label).startswith("consignorname"):
+        label = "Consignor Name：\n出口商名称 :"
+    write_cell(ws, anchor, 1, label)
+    write_cell(ws, anchor, 3, exporter["name"])
 
     for row in range(1, header_row):
 
@@ -660,48 +675,7 @@ def fill_invoice_header(
 
             key = normalize_field(original)
 
-            if "proformainvoice" in key:
-
-                title = (
-
-                    "DRAFT - PROFORMA INVOICE"
-
-                    if draft
-
-                    else "PROFORMA INVOICE"
-
-                )
-
-                write_cell(ws, row, col, title)
-
-                invoice_title_written = True
-
-                continue
-
-            if (
-
-                not title_written
-
-                and not invoice_title_written
-
-                and col == 1
-
-            ):
-
-                write_cell(
-
-                    ws,
-
-                    row,
-
-                    col,
-
-                    exporter["name"]
-
-                )
-
-                title_written = True
-
+            if row < anchor or (row == anchor and col < 8):
                 continue
 
             if "consigneename" in key:
@@ -815,104 +789,25 @@ def fill_packing_header(
 
     )
 
-    company_written = False
-
-    for row in range(1, header_row):
-
-        for col in range(1, 11):
-
-            cell = source.cell(row, col)
-
-            original = clean(cell.value)
-
-            if not original:
-                continue
-
-            key = normalize_field(original)
-
-            if key == "packinglist":
-
-                title = (
-
-                    "DRAFT - PACKING LIST"
-
-                    if draft
-
-                    else "PACKING LIST"
-
-                )
-
-                write_cell(
-
-                    ws,
-
-                    row,
-
-                    col,
-
-                    title
-
-                )
-
-            elif key in [
-
-                "invoice",
-
-                "invoiceno",
-
-                "invoicenumber"
-
-            ]:
-
-                write_cell(
-
-                    ws,
-
-                    row,
-
-                    col,
-
-                    original
-
-                )
-
-                value_col = col + 1
-
-                for merged in source.merged_cells.ranges:
-
-                    if cell.coordinate in merged:
-
-                        value_col = merged.max_col + 1
-
-                        break
-
-                write_cell(
-
-                    ws,
-
-                    row,
-
-                    value_col,
-
-                    invoice_number
-
-                )
-
-            elif col == 1 and not company_written:
-
-                write_cell(
-
-                    ws,
-
-                    row,
-
-                    col,
-
-                    exporter["name"]
-
-                )
-
-                company_written = True
+    ref = next((
+        (r, c) for r in range(1, header_row) for c in range(1, 11)
+        if normalize_field(source.cell(r, c).value) in
+        {"invoice", "invoiceno", "invoicenumber"}
+    ), None)
+    if not ref or ref[0] < 3:
+        raise ValueError(tr("En-tête PACKING LIST non reconnu.", "无法识别装箱单表头。"))
+    row, col = ref
+    title_row = next((
+        r for r in range(2, row)
+        if "packinglist" in normalize_field(source.cell(r, 1).value)
+    ), row - 1)
+    write_cell(ws, title_row - 1, 1, exporter["name"])
+    write_cell(ws, title_row, 1, "DRAFT - PACKING LIST" if draft else "PACKING LIST")
+    cell = source.cell(row, col)
+    write_cell(ws, row, col, clean(cell.value))
+    value_col = next((m.max_col + 1 for m in source.merged_cells.ranges
+                      if cell.coordinate in m), col + 1)
+    write_cell(ws, row, value_col, invoice_number)
 
 
 # ============================================================
