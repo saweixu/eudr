@@ -306,6 +306,11 @@ def generate_invoices(groups, matrix):
                     len(invoices[invoice_index]) + 1
                 )
                 invoices[invoice_index].append(new_item)
+    # Modifier uniquement les copies destinées aux factures.
+    for i, rows in enumerate(invoices):
+        if st.session_state.split_partners[i].get("calculation_method") == "1":
+            for row in rows:
+                row["Link"] = ""
     return invoices
 # ============================================================
 # REPARTITION AUTOMATIQUE
@@ -584,6 +589,27 @@ def show_partners(invoice_index):
                 f"{st.session_state.split_id}"
             )
         )
+    methods = ["1", "6"]
+    current = partner.get("calculation_method", "1" if automatic else None)
+    if current not in methods:
+        current = "1" if automatic else None
+    partner["calculation_method"] = st.selectbox(
+        tr("Méthode de calcul", "估价方法"),
+        methods,
+        index=methods.index(current) if current else None,
+        placeholder=tr("Choisir 1 ou 6", "请选择 1 或 6"),
+        format_func=lambda m: (
+            tr("1 — Commercial Invoice", "1 — 商业发票")
+            if m == "1" else tr("6 — Proforma Invoice", "6 — 形式发票")
+        ),
+        key=f"calc_{st.session_state.split_id}_{invoice_index}"
+    )
+    if partner["calculation_method"] == "1":
+        st.caption(tr("Les liens de vente seront retirés de cette facture.",
+                      "此发票将移除销售链接。"))
+    elif partner["calculation_method"] == "6":
+        st.caption(tr("Les liens de vente d’origine seront conservés.",
+                      "保留原始销售链接。"))
     # Livraison par facture, modifiable dans les deux modes
     countries = ["DE", "FR", "IT", "ES"]
     country = partner.get("delivery_country", "DE")
@@ -912,7 +938,6 @@ def automatic_mode(groups, invoice_count):
         st.session_state.split_revision += 1
         st.rerun()
     matrix = st.session_state.split_matrix
-    invoices = generate_invoices(groups, matrix)
     selected = st.selectbox(
         tr(
             "Consulter une facture",
@@ -926,6 +951,7 @@ def automatic_mode(groups, invoice_count):
         key=f"auto_invoice_{st.session_state.split_id}"
     )
     show_partners(selected)
+    invoices = generate_invoices(groups, matrix)
     show_totals(invoices[selected])
     show_articles(invoices[selected])
 # ============================================================
@@ -940,6 +966,8 @@ def show_summary(invoices):
         rows.append({
             tr("Facture", "发票"):
                 f"INV {i+1:02d}",
+            tr("Méthode de calcul", "估价方法"):
+                st.session_state.split_partners[i].get("calculation_method") or "—",
             tr("Articles", "商品行数"):
                 len(items),
             tr("Cartons", "箱数"):
@@ -1111,7 +1139,8 @@ def render_step3():
                     "procedure": "4200",
                     "terms": "CIF",
                     "delivery_country": "DE",
-                    "delivery_city": "Rotterdam"
+                    "delivery_city": "Rotterdam",
+                    "calculation_method": "1" if mode == "auto" else None
                 }
                 for _ in range(invoice_count)
             ]
@@ -1237,6 +1266,12 @@ def render_step3():
                     "拆分前后总数不一致。"
                 )
             )
+    pending = [str(i+1) for i, p in enumerate(st.session_state.split_partners)
+               if p.get("calculation_method") not in ("1", "6")]
+    if pending:
+        complete = False
+        st.warning(tr("Méthode à choisir pour les factures ", "请选择以下发票的估价方法 ")
+                   + ", ".join(pending))
     if complete:
         st.success(
             tr(
