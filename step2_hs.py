@@ -1437,19 +1437,6 @@ def render_step2(
 
                 )
 
-            elif changes_sensitive and not reason.strip():
-
-                st.warning(
-
-                    tr(
-
-                        "Indiquer le motif de correction.",
-
-                        "请填写修改依据。"
-
-                    )
-
-                )
 
             else:
 
