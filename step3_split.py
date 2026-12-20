@@ -1,28 +1,21 @@
 import streamlit as st
 import pandas as pd
-
 import random
 import hashlib
 import json
-
 from decimal import Decimal, ROUND_HALF_UP
 from collections import Counter
 from pathlib import Path
 from copy import deepcopy
-
-
 ROOT = Path(__file__).resolve().parent
-
 EXPORTERS_FILE = ROOT / "Exportateurs.xlsx"
 IMPORTERS_FILE = ROOT / "Importateurs.xlsx"
-
-
 # ============================================================
 # LANGUE
 # ============================================================
 
-def tr(fr, cn):
 
+def tr(fr, cn):
     return (
         fr
         if st.session_state.get("language", "FR") == "FR"
@@ -31,2277 +24,1256 @@ def tr(fr, cn):
 
 
 def clean(value):
-
     return "" if value is None else str(value).strip()
 
 
 def normalize(value):
-
     return " ".join(clean(value).split()).casefold()
 
 
 def D(value):
-
     return Decimal(str(value))
-
-
 # ============================================================
 # TOTALS
 # ============================================================
-
 FIELDS = ["Cartons", "Pieces", "Value", "Net", "Gross"]
 
 
 def totals(items):
-
     return {
-
         key: sum(
             (D(x[key]) for x in items),
             Decimal("0")
         )
-
         for key in FIELDS
-
     }
-
-
 # ============================================================
 # DEUXIEME REGROUPEMENT
 # ============================================================
 
+
 def regroup_articles(articles):
-
     mixed_groups = {
-
         x["CartonGroup"]
-
         for x in articles
-
         if x.get("Shared", False)
-
     }
-
     groups = {}
-
     for index, original in enumerate(articles):
-
         item = deepcopy(original)
-
         is_mixed = (
             item["CartonGroup"] in mixed_groups
         )
-
         can_merge = (
-
             not is_mixed
-
             and bool(clean(item.get("HS")))
-
             and bool(clean(item.get("Description")))
-
             and bool(clean(item.get("Chinese")))
-
         )
-
         if can_merge:
-
             key = (
-
                 clean(item["HS"]),
-
                 normalize(item["Description"]),
-
                 normalize(item["Chinese"]),
-
                 clean(item.get("Link"))
-
             )
-
         else:
-
             key = ("single", index)
-
         if key not in groups:
-
             item["Step2Articles"] = [
                 original["Article"]
             ]
-
             item["OriginalRows"] = list(
-
                 original.get(
                     "OriginalRows",
                     [original["ExcelRow"]]
                 )
-
             )
-
             groups[key] = item
-
         else:
-
             target = groups[key]
-
             for field in FIELDS:
-
                 target[field] += item[field]
-
             for field in ["Material", "Mark"]:
-
                 values = []
-
                 for content in [
                     target.get(field),
                     item.get(field)
                 ]:
-
                     for value in clean(content).split(" | "):
-
                         if value and value not in values:
                             values.append(value)
-
                 target[field] = " | ".join(values)
-
             target["Step2Articles"].append(
                 original["Article"]
             )
-
             target["OriginalRows"].extend(
-
                 original.get(
                     "OriginalRows",
                     [original["ExcelRow"]]
                 )
-
             )
-
             target["MergedCount"] = (
-
                 target.get("MergedCount", 1)
-
                 + item.get("MergedCount", 1)
-
             )
-
     result = list(groups.values())
-
     for index, item in enumerate(result, start=1):
-
         item["Article"] = index
-
         if len(item["Step2Articles"]) > 1:
-
             item["UnitPrice"] = (
-
                 D(item["Value"])
-
                 / D(item["Pieces"])
-
             )
-
     if totals(result) != totals(articles):
-
         raise ValueError(
-
             tr(
-
                 "Erreur de conservation après regroupement.",
-
                 "合并后总数不一致。"
-
             )
-
         )
-
     return result
-
-
 # ============================================================
 # CONSTRUCTION DES GROUPES DE CARTONS
 # ============================================================
 
+
 def build_groups(articles):
-
     mixed = {
-
         x["CartonGroup"]
-
         for x in articles
-
         if x.get("Shared", False)
-
     }
-
     grouped = {}
-
     for index, item in enumerate(articles):
-
         if item["CartonGroup"] in mixed:
-
             key = ("mix", item["CartonGroup"])
-
         else:
-
             key = ("normal", index)
-
         if key not in grouped:
-
             grouped[key] = {
-
                 "items": [],
-
                 "mixed": key[0] == "mix",
-
                 "cartons": 0
-
             }
-
         grouped[key]["items"].append(item)
-
         grouped[key]["cartons"] += int(item["Cartons"])
-
     result = []
-
     for index, group in enumerate(grouped.values()):
-
         if group["cartons"] <= 0:
-
             raise ValueError(
-
                 tr(
-
                     "Groupe sans cartons.",
-
                     "发现没有箱数的商品组。"
-
                 )
-
             )
-
         group["id"] = index
-
         group["description"] = " + ".join(
-
             clean(x["Description"])
-
             for x in group["items"]
-
         )
-
         group["hs"] = " / ".join(
-
             dict.fromkeys(
-
                 clean(x["HS"])
-
                 for x in group["items"]
-
             )
-
         )
-
         group["mark"] = " / ".join(
-
             dict.fromkeys(
-
                 clean(x["Mark"])
-
                 for x in group["items"]
-
                 if clean(x["Mark"])
-
             )
-
         )
-
         # Eviter les fractions sans aucune pièce
-
         group["locked"] = (
-
             group["mixed"]
-
             or any(
-
                 int(x["Pieces"]) < group["cartons"]
-
                 for x in group["items"]
-
             )
-
         )
-
         result.append(group)
-
     return result
-
-
 # ============================================================
 # CALCUL AU PRORATA
 # ============================================================
 
+
 def proportional_split(value, allocation, precision):
-
     value = D(value)
-
     total_cartons = sum(allocation)
-
     if total_cartons <= 0:
         raise ValueError("Invalid allocation")
-
     precision = max(
-
         precision,
-
         -value.as_tuple().exponent
-
     )
-
     unit = Decimal(1).scaleb(-precision)
-
     result = []
-
     previous = Decimal("0")
-
     cumulative = 0
-
     for cartons in allocation:
-
         cumulative += cartons
-
         target = (
-
             value * D(cumulative)
-
             / D(total_cartons)
-
         ).quantize(
-
             unit,
-
             rounding=ROUND_HALF_UP
-
         )
-
         result.append(target - previous)
-
         previous = target
-
     return result
-
-
 # ============================================================
 # GENERATION DES ARTICLES PAR FACTURE
 # ============================================================
 
+
 def generate_invoices(groups, matrix):
-
     count = len(matrix)
-
     invoices = [[] for _ in range(count)]
-
     for group in groups:
-
         gid = group["id"]
-
         allocation = [
-
             int(matrix[i][gid])
-
             for i in range(count)
-
         ]
-
         remaining = group["cartons"] - sum(allocation)
-
         if remaining < 0:
             raise ValueError("Too many cartons")
-
         if group["locked"]:
-
             for value in allocation:
-
                 if value not in (0, group["cartons"]):
-
                     raise ValueError(
-
                         tr(
-
                             "Un carton mixte ne peut pas être séparé.",
-
                             "混装箱不可拆分。"
-
                         )
-
                     )
-
         # Ajouter le solde pour les aperçus manuels
-
         full_allocation = allocation + [remaining]
-
         for item in group["items"]:
-
             pieces = proportional_split(
-
                 item["Pieces"],
-
                 full_allocation,
-
                 0
-
             )
-
             net = proportional_split(
-
                 item["Net"],
-
                 full_allocation,
-
                 2
-
             )
-
             packaging = proportional_split(
-
                 D(item["Gross"]) - D(item["Net"]),
-
                 full_allocation,
-
                 2
-
             )
-
             values = proportional_split(
-
                 item["Value"],
-
                 [int(v) for v in pieces],
-
                 4
-
             )
-
             for invoice_index, cartons in enumerate(allocation):
-
                 if cartons == 0:
                     continue
-
                 if pieces[invoice_index] <= 0:
-
                     raise ValueError(
-
                         tr(
-
                             "Quantité de pièces insuffisante.",
-
                             "商品件数不足。"
-
                         )
-
                     )
-
                 new_item = deepcopy(item)
-
                 new_item["Cartons"] = (
-
                     cartons
-
                     if item["Cartons"] > 0
-
                     else 0
-
                 )
-
                 new_item["Pieces"] = int(
                     pieces[invoice_index]
                 )
-
                 new_item["Net"] = net[invoice_index]
-
                 new_item["Gross"] = (
-
                     net[invoice_index]
-
                     + packaging[invoice_index]
-
                 )
-
                 new_item["Value"] = values[invoice_index]
-
                 new_item["SplitGroup"] = gid
-
                 new_item["MixedCarton"] = group["mixed"]
-
                 new_item["SourceArticle"] = item["Article"]
-
                 new_item["Article"] = (
-
                     len(invoices[invoice_index]) + 1
-
                 )
-
                 invoices[invoice_index].append(new_item)
-
     return invoices
-
-
 # ============================================================
 # REPARTITION AUTOMATIQUE
 # ============================================================
 
+
 def automatic_split(groups, invoice_count):
-
     rng = random.Random()
-
     matrix = [
-
         [0] * len(groups)
-
         for _ in range(invoice_count)
-
     ]
-
     loads = [0] * invoice_count
-
     total_cartons = sum(
-
         group["cartons"] for group in groups
-
     )
-
     base, extra = divmod(
-
         total_cartons,
-
         invoice_count
-
     )
-
     targets = [
-
         base + (1 if i < extra else 0)
-
         for i in range(invoice_count)
-
     ]
-
     rng.shuffle(targets)
-
     locked_groups = [
-
         g for g in groups if g["locked"]
-
     ]
-
     normal_groups = [
-
         g for g in groups if not g["locked"]
-
     ]
-
     rng.shuffle(locked_groups)
-
     locked_groups.sort(
-
         key=lambda g: g["cartons"],
-
         reverse=True
-
     )
-
     rng.shuffle(normal_groups)
-
     # Placer les groupes indivisibles en premier
-
     for group in locked_groups:
-
         minimum = min(loads)
-
         candidates = [
-
             i for i in range(invoice_count)
-
             if loads[i] == minimum
-
         ]
-
         chosen = rng.choice(candidates)
-
         matrix[chosen][group["id"]] = group["cartons"]
-
         loads[chosen] += group["cartons"]
-
     # Distribuer les autres cartons
-
     for group in normal_groups:
-
         remaining = group["cartons"]
-
         while remaining > 0:
-
             empty = [
-
                 i for i in range(invoice_count)
-
                 if loads[i] == 0
-
             ]
-
             if empty:
-
                 chosen = rng.choice(empty)
-
                 # Réserver au moins un carton
                 # aux autres factures vides
-
                 future_cartons = (
-
                     total_cartons - sum(loads)
-
                 )
-
                 maximum = min(
-
                     remaining,
-
                     max(1, targets[chosen]),
-
                     future_cartons - len(empty) + 1
-
                 )
-
                 maximum = max(1, maximum)
-
             else:
-
                 available = [
-
                     i for i in range(invoice_count)
-
                     if loads[i] < targets[i]
-
                 ]
-
                 if available:
-
                     chosen = rng.choice(available)
-
                     maximum = min(
-
                         remaining,
-
                         targets[chosen] - loads[chosen]
-
                     )
-
                 else:
-
                     minimum = min(loads)
-
                     candidates = [
-
                         i for i in range(invoice_count)
-
                         if loads[i] == minimum
-
                     ]
-
                     chosen = rng.choice(candidates)
-
                     maximum = 1
-
             # Choisir aléatoirement un lot entier
             # ou une partie du lot disponible
-
             if maximum > 1 and rng.random() < 0.60:
-
                 amount = rng.randint(1, maximum)
-
             else:
-
                 amount = maximum
-
             matrix[chosen][group["id"]] += amount
-
             loads[chosen] += amount
-
             remaining -= amount
-
     return matrix
-
-
 # ============================================================
 # PARTENAIRES COMMERCIAUX
 # ============================================================
-
 @st.cache_data(show_spinner=False)
+
+
 def read_partners(path, modified_time):
-
     df = pd.read_excel(
-
         path,
-
         dtype=str,
-
         keep_default_na=False
-
     )
-
     df = df.loc[
         df.apply(
             lambda row: any(clean(v) for v in row),
             axis=1
         )
     ]
-
     return df.to_dict("records")
 
 
 def partner_selector(path, label, invoice_index, field):
-
     partners = st.session_state.split_partners
-
     if not path.exists():
-
         st.selectbox(
-
             label,
-
             [tr("Disponible prochainement", "即将开放")],
-
             disabled=True,
-
             key=f"disabled_{field}_{invoice_index}"
-
         )
-
         return
-
     try:
-
         records = read_partners(
-
             str(path),
-
             path.stat().st_mtime_ns
-
         )
-
     except Exception as error:
-
         st.error(str(error))
-
         return
-
     def company_name(record):
-
         if not record:
             return ""
-
         return next(
-
             (
                 clean(value)
                 for value in record.values()
                 if clean(value)
             ),
-
             ""
-
         )
-
     # Exclure les importateurs déjà sélectionnés
-
     used_importers = set()
-
     if field == "importer":
-
         for index, partner in enumerate(partners):
-
             if index == invoice_index:
                 continue
-
             importer = partner.get("importer")
-
             if importer:
-
                 used_importers.add(
-
                     normalize(company_name(importer))
-
                 )
-
     available = []
-
     for record in records:
-
         name = company_name(record)
-
         if not name:
             continue
-
         if (
             field == "importer"
             and normalize(name) in used_importers
         ):
             continue
-
         available.append(record)
-
     previous = partners[invoice_index].get(field)
-
     options = [None] + list(range(len(available)))
-
     default = 0
-
     if previous in available:
-
         default = available.index(previous) + 1
-
     def display(index):
-
         if index is None:
-
             return tr("Choisir...", "请选择...")
-
         record = available[index]
-
         name = company_name(record)
-
         if field == "importer":
-
             from step4_export import company_data
-
             data = company_data(record)
-
             vat = data.get("vat") or "—"
-
             eori = data.get("eori") or "—"
-
             return (
                 f"{name} | VAT: {vat} | EORI: {eori}"
             )
-
         return name
-
     selected = st.selectbox(
-
         label,
-
         options,
-
         index=default,
-
         format_func=display,
-
         key=(
             f"partner_{field}_{invoice_index}_"
             f"{st.session_state.split_id}"
         )
-
     )
-
     partners[invoice_index][field] = (
-
         available[selected]
-
         if selected is not None
-
         else None
-
     )
-
     if field == "importer" and not available:
-
         st.warning(
-
             tr(
-
                 "Aucun importateur disponible.",
-
                 "没有可用的进口商。"
-
             )
-
         )
 
 
 def show_partners(invoice_index):
-
     partner = st.session_state.split_partners[invoice_index]
-
     mode = st.session_state.saved_split_mode
-
     c1, c2 = st.columns(2)
-
     with c1:
-
         partner_selector(
-
             EXPORTERS_FILE,
-
             tr("🏭 Exportateur", "🏭 出口商"),
-
             invoice_index,
-
             "exporter"
-
         )
-
     with c2:
-
         partner_selector(
-
             IMPORTERS_FILE,
-
             tr("🏢 Importateur", "🏢 进口商"),
-
             invoice_index,
-
             "importer"
-
         )
-
     c3, c4, c5 = st.columns(3)
-
     currencies = ["EUR", "USD"]
-
     procedures = ["4200", "4000"]
-
     terms = ["CIF", "CIP", "FOB", "DAP", "DDP", "EXW"]
-
     automatic = mode == "auto"
-
     if automatic:
-
         partner["currency"] = "EUR"
         partner["procedure"] = "4200"
         partner["terms"] = "CIF"
-
     with c3:
-
         partner["currency"] = st.selectbox(
-
             tr("💶 Currency", "💶 申报货币"),
-
             currencies,
-
             index=currencies.index(
                 partner.get("currency", "EUR")
             ),
-
             disabled=automatic,
-
             key=(
                 f"currency_{invoice_index}_"
                 f"{st.session_state.split_id}"
             )
-
         )
-
     with c4:
-
         partner["procedure"] = st.selectbox(
-
             tr("📋 Procedure", "📋 递延方式"),
-
             procedures,
-
             index=procedures.index(
                 partner.get("procedure", "4200")
             ),
-
             disabled=automatic,
-
             key=(
                 f"procedure_{invoice_index}_"
                 f"{st.session_state.split_id}"
             )
-
         )
-
     with c5:
-
         partner["terms"] = st.selectbox(
-
             tr("🚢 Delivery Terms", "🚢 运输条款"),
-
             terms,
-
             index=terms.index(
                 partner.get("terms", "CIF")
             ),
-
             disabled=automatic,
-
             key=(
                 f"terms_{invoice_index}_"
                 f"{st.session_state.split_id}"
             )
-
         )
-
-
+    # Livraison par facture, modifiable dans les deux modes
+    countries = ["DE", "FR", "IT", "ES"]
+    country = partner.get("delivery_country", "DE")
+    c6, c7 = st.columns(2)
+    suffix = f"{st.session_state.split_id}_{invoice_index}"
+    with c6:
+        partner["delivery_country"] = st.selectbox(
+            tr("Pays de livraison", "收货国家"),
+            countries,
+            index=countries.index(country) if country in countries else 0,
+            key=f"delivery_country_{suffix}"
+        )
+    with c7:
+        partner["delivery_city"] = st.text_input(
+            tr("Ville de livraison", "交货城市"),
+            value=partner.get("delivery_city", "Rotterdam"),
+            key=f"delivery_city_{suffix}"
+        ).strip()
 # ============================================================
 # AFFICHAGE DES TOTAUX
 # ============================================================
 
+
 def show_totals(items):
-
     data = totals(items)
-
     columns = st.columns(5)
-
     labels = [
-
         tr("Cartons", "箱数"),
-
         tr("Pièces", "件数"),
-
         tr("Net kg", "净重 kg"),
-
         tr("Brut kg", "毛重 kg"),
-
         tr("Valeur", "货值")
-
     ]
-
     for i, key in enumerate(FIELDS):
-
         value = data[key]
-
         if key in ["Cartons", "Pieces"]:
-
             formatted = f"{int(value):,}"
-
         else:
-
             formatted = f"{value:,.2f}"
-
         columns[i].metric(labels[i], formatted)
-
-
 # ============================================================
 # APERCU DES ARTICLES
 # ============================================================
 
+
 def show_articles(items):
-
     if not items:
-
         st.info(
-
             tr(
-
                 "Aucun article sélectionné.",
-
                 "尚未选择商品。"
-
             )
-
         )
-
         return
-
     rows = []
-
     for item in items:
-
         rows.append({
-
             tr("Article", "序号"):
                 item["Article"],
-
             tr("Description EN", "英文品名"):
                 item["Description"],
-
             tr("Description CN", "中文品名"):
                 item["Chinese"],
-
             "HS Code":
                 item["HS"],
-
             tr("Matière", "材质"):
                 item["Material"],
-
             tr("Mark", "箱唛"):
                 item["Mark"],
-
             tr("Cartons", "箱数"):
                 item["Cartons"],
-
             tr("Pièces", "件数"):
                 item["Pieces"],
-
             tr("Net kg", "净重 kg"):
                 float(item["Net"]),
-
             tr("Brut kg", "毛重 kg"):
                 float(item["Gross"]),
-
             tr("Valeur", "货值"):
                 float(item["Value"]),
-
             tr("Mixte", "混装"):
                 "🔒" if item["MixedCarton"] else ""
-
         })
-
     st.dataframe(
-
         pd.DataFrame(rows),
-
         hide_index=True,
-
         use_container_width=True
-
     )
-
-
 # ============================================================
 # MODE MANUEL
 # ============================================================
 
+
 def manual_mode(groups, invoice_count):
-
     matrix = st.session_state.split_matrix
-
     position = st.session_state.split_position
-
     st.subheader(
-
         tr(
-
             f"📄 Facture {position+1} / {invoice_count}",
-
             f"📄 发票 {position+1} / {invoice_count}"
-
         )
-
     )
-
     show_partners(position)
-
     available = []
-
     for group in groups:
-
         gid = group["id"]
-
         used_elsewhere = sum(
-
             matrix[i][gid]
-
             for i in range(invoice_count)
-
             if i != position
-
         )
-
         available.append(
-
             group["cartons"] - used_elsewhere
-
         )
-
     def refresh_editor():
-
         st.session_state.split_revision += 1
-
         st.rerun()
-
     if position == invoice_count - 1:
-
         if st.button(
-
             tr(
-
                 "📦 Attribuer tout le solde",
-
                 "📦 分配全部剩余商品"
-
             ),
-
             use_container_width=True
-
         ):
-
             matrix[position] = available.copy()
-
             refresh_editor()
-
     st.caption(
-
         tr(
-
             "Saisis le nombre de cartons souhaité. "
             "Pour un groupe verrouillé, sélectionner "
             "tous les cartons ou aucun.",
-
             "请输入需要分配的箱数。"
             "锁定的混装商品必须全部选择或不选择。"
-
         )
-
     )
-
     rows = []
-
     for group in groups:
-
         gid = group["id"]
-
         if available[gid] <= 0:
             continue
-
         rows.append({
-
             "ID": gid + 1,
-
             "Description": (
-
                 ("🔒 " if group["locked"] else "")
-
                 + group["description"]
-
             ),
-
             "HS": group["hs"],
-
             "Mark": group["mark"],
-
             "Available": available[gid],
-
             "Selected": matrix[position][gid]
-
         })
-
     if rows:
-
         editor_key = (
-
             f"split_editor_"
-
             f"{st.session_state.split_id}_"
-
             f"{position}_"
-
             f"{st.session_state.split_revision}"
-
         )
-
         if st.session_state.get("editor_base_key") != editor_key:
-
             st.session_state.editor_base_key = editor_key
-
             st.session_state.editor_base_rows = deepcopy(rows)
-
         edited = st.data_editor(
-
             pd.DataFrame(
-
                 st.session_state.editor_base_rows
-
             ),
-
             disabled=[
-
                 "ID",
-
                 "Description",
-
                 "HS",
-
                 "Mark",
-
                 "Available"
-
             ],
-
             column_config={
-
                 "ID": st.column_config.NumberColumn(
                     tr("N°", "序号")
                 ),
-
                 "Description": st.column_config.TextColumn(
-
                     tr("Description", "商品名称"),
-
                     width="large"
-
                 ),
-
                 "Mark": st.column_config.TextColumn(
                     tr("Mark", "箱唛")
                 ),
-
                 "Available": st.column_config.NumberColumn(
-
                     tr("Disponible", "可用箱数")
-
                 ),
-
                 "Selected": st.column_config.NumberColumn(
-
                     tr("Cartons choisis", "分配箱数"),
-
                     min_value=0,
-
                     step=1,
-
                     required=True,
-
                     format="%d"
-
                 )
-
             },
-
             hide_index=True,
-
             use_container_width=True,
-
             height=460,
-
             key=editor_key
-
         )
-
         proposal = [0] * len(groups)
-
         errors = []
-
         for _, row in edited.iterrows():
-
             gid = int(row["ID"]) - 1
-
             value = row["Selected"]
-
             if (
-
                 pd.isna(value)
-
                 or value < 0
-
                 or value != int(value)
-
             ):
-
                 errors.append(
-
                     tr(
-
                         f"Article {gid+1} : quantité incorrecte.",
-
                         f"商品 {gid+1}：箱数错误。"
-
                     )
-
                 )
-
                 continue
-
             value = int(value)
-
             if value > available[gid]:
-
                 errors.append(
-
                     tr(
-
                         f"Article {gid+1} : "
                         f"maximum {available[gid]} cartons.",
-
                         f"商品 {gid+1}："
                         f"最多可分配 {available[gid]} 箱。"
-
                     )
-
                 )
-
                 continue
-
             if (
-
                 groups[gid]["locked"]
-
                 and value not in (
                     0, groups[gid]["cartons"]
                 )
-
             ):
-
                 errors.append(
-
                     tr(
-
                         f"Article {gid+1} : groupe indivisible.",
-
                         f"商品 {gid+1}：混装箱不可拆分。"
-
                     )
-
                 )
-
                 continue
-
             proposal[gid] = value
-
         if errors:
-
             for error in errors:
                 st.error(error)
-
             return False
-
         matrix[position] = proposal
-
     else:
-
         st.info(
-
             tr(
-
                 "Aucun carton disponible pour cette facture.",
-
                 "当前发票没有可用箱数。"
-
             )
-
         )
-
     invoices = generate_invoices(groups, matrix)
-
     st.subheader(
-
         tr(
-
             "📊 Facture en cours",
-
             "📊 当前发票汇总"
-
         )
-
     )
-
     show_totals(invoices[position])
-
     with st.expander(
-
         tr(
-
             "Voir les articles sélectionnés",
-
             "查看已选商品"
-
         )
-
     ):
-
         show_articles(invoices[position])
-
     nav1, nav2, nav3 = st.columns(3)
-
     if nav1.button(
-
         tr(
-
             "← Facture précédente",
-
             "← 上一张发票"
-
         ),
-
         disabled=position == 0,
-
         use_container_width=True
-
     ):
-
         st.session_state.split_position -= 1
-
         refresh_editor()
-
     if nav2.button(
-
         tr(
-
             "Vider cette facture",
-
             "清空当前发票"
-
         ),
-
         use_container_width=True
-
     ):
-
         matrix[position] = [0] * len(groups)
-
         refresh_editor()
-
     if nav3.button(
-
         tr(
-
             "Valider et suivante →",
-
             "确认并进入下一张 →"
-
         ),
-
         disabled=position == invoice_count - 1,
-
         type="primary",
-
         use_container_width=True
-
     ):
-
         if sum(matrix[position]) <= 0:
-
             st.warning(
-
                 tr(
-
                     "Sélectionner au moins un carton.",
-
                     "请至少选择一箱。"
-
                 )
-
             )
-
         else:
-
             st.session_state.split_position += 1
-
             refresh_editor()
-
     return True
-
-
 # ============================================================
 # MODE AUTOMATIQUE
 # ============================================================
 
+
 def automatic_mode(groups, invoice_count):
-
     if st.button(
-
         tr(
-
             "🔄 Nouvelle répartition aléatoire",
-
             "🔄 重新随机分配"
-
         ),
-
         use_container_width=True
-
     ):
-
         st.session_state.split_matrix = automatic_split(
-
             groups,
-
             invoice_count
-
         )
-
         st.session_state.split_revision += 1
-
         st.rerun()
-
     matrix = st.session_state.split_matrix
-
     invoices = generate_invoices(groups, matrix)
-
     selected = st.selectbox(
-
         tr(
-
             "Consulter une facture",
-
             "查看发票"
-
         ),
-
         range(invoice_count),
-
         format_func=lambda i: tr(
-
             f"Facture {i+1}",
-
             f"发票 {i+1}"
-
         ),
-
         key=f"auto_invoice_{st.session_state.split_id}"
-
     )
-
     show_partners(selected)
-
     show_totals(invoices[selected])
-
     show_articles(invoices[selected])
-
-
 # ============================================================
 # RECAPITULATIF GENERAL
 # ============================================================
 
+
 def show_summary(invoices):
-
     rows = []
-
     for i, items in enumerate(invoices):
-
         values = totals(items)
-
         rows.append({
-
             tr("Facture", "发票"):
-
                 f"INV {i+1:02d}",
-
             tr("Articles", "商品行数"):
-
                 len(items),
-
             tr("Cartons", "箱数"):
-
                 int(values["Cartons"]),
-
             tr("Pièces", "件数"):
-
                 int(values["Pieces"]),
-
             tr("Net kg", "净重 kg"):
-
                 float(values["Net"]),
-
             tr("Brut kg", "毛重 kg"):
-
                 float(values["Gross"]),
-
             tr("Valeur", "货值"):
-
                 float(values["Value"])
-
         })
-
     st.dataframe(
-
         pd.DataFrame(rows),
-
         hide_index=True,
-
         use_container_width=True
-
     )
-
-
 # ============================================================
 # PAGE PRINCIPALE
 # ============================================================
 
+
 def render_step3():
-
     st.header(
-
         tr(
-
             "📦 Répartition des factures",
-
             "📦 发票拆分"
-
         )
-
     )
-
     if not st.session_state.get("corrected_articles"):
-
         st.warning(
-
             tr(
-
                 "Terminer l'étape 2.",
-
                 "请先完成第二步。"
-
             )
-
         )
-
         if st.button(tr("← Précédent", "← 上一步")):
-
             st.session_state.step = 2
-
             st.rerun()
-
         st.stop()
-
     source = st.session_state.corrected_articles
-
     articles = regroup_articles(source)
-
     groups = build_groups(articles)
-
     st.session_state.regrouped_articles = articles
-
     total_cartons = sum(
-
         group["cartons"]
-
         for group in groups
-
     )
-
     max_invoices = sum(
-
         1 if group["locked"] else group["cartons"]
-
         for group in groups
-
     )
-
     if max_invoices < 1:
-
         st.error(
-
             tr(
-
                 "Aucun carton disponible.",
-
                 "没有可分配的箱数。"
-
             )
-
         )
-
         st.stop()
-
     st.caption(
-
         tr(
-
             f"{len(source)} articles après correction • "
             f"{len(articles)} après regroupement • "
             f"{sum(g['mixed'] for g in groups)} groupes mixtes",
-
             f"修改后 {len(source)} 行商品 • "
             f"合并后 {len(articles)} 行商品 • "
             f"{sum(g['mixed'] for g in groups)} 组混装箱"
-
         )
-
     )
-
     show_totals(articles)
-
     st.divider()
-
     params1, params2 = st.columns(2)
-
     with params1:
-
         invoice_count = int(st.number_input(
-
             tr(
-
                 "Nombre de factures à créer",
-
                 "需要生成的发票数量"
-
             ),
-
             min_value=1,
-
             max_value=max_invoices,
-
             value=min(
-
                 st.session_state.get(
                     "saved_invoice_count", 2
                 ),
-
                 max_invoices
-
             ),
-
             step=1,
-
             key="split_count"
-
         ))
-
     with params2:
-
         mode = st.radio(
-
             tr(
-
                 "Mode de création",
-
                 "拆分方式"
-
             ),
-
             ["manual", "auto"],
-
             format_func=lambda value: (
-
                 tr("✋ Manuel", "✋ 手动拆分")
-
                 if value == "manual"
-
                 else tr("⚙️ Automatique", "⚙️ 自动拆分")
-
             ),
-
             index=(
-
                 1 if st.session_state.get(
                     "saved_split_mode"
                 ) == "auto"
-
                 else 0
-
             ),
-
             horizontal=True,
-
             key="split_mode"
-
         )
-
     st.session_state.saved_invoice_count = invoice_count
-
     st.session_state.saved_split_mode = mode
-
     average = total_cartons / invoice_count
-
     st.info(
-
         tr(
-
             f"Moyenne indicative : "
             f"{average:.2f} cartons par facture.",
-
             f"平均每张发票 {average:.2f} 箱。"
-
         )
-
     )
-
     # --------------------------------------------------------
     # IDENTIFIANT DE LA REPARTITION
     # --------------------------------------------------------
-
     signature = json.dumps(
-
         {
-
             "invoice": st.session_state.invoice_id,
-
             "sheet": st.session_state.selected_sheet,
-
             "articles": articles,
-
             "count": invoice_count,
-
             "mode": mode
-
         },
-
         sort_keys=True,
-
         default=str,
-
         ensure_ascii=False
-
     )
-
     split_id = hashlib.sha256(
-
         signature.encode("utf-8")
-
     ).hexdigest()[:20]
-
     previous_id = st.session_state.get("split_id")
-
     if previous_id != split_id:
-
         if previous_id is not None:
-
             st.warning(
-
                 tr(
-
                     "Les paramètres ou les articles ont changé. "
                     "Créer une nouvelle répartition remplacera "
                     "la répartition précédente.",
-
                     "参数或商品已更改。"
                     "重新创建将替换之前的分配结果。"
-
                 )
-
             )
-
         if st.button(
-
             tr(
-
                 "Créer la répartition",
-
                 "开始拆分"
-
             ),
-
             type="primary",
-
             use_container_width=True
-
         ):
-
             st.session_state.split_id = split_id
-
             st.session_state.split_position = 0
-
             st.session_state.split_revision = 0
-
             st.session_state.split_partners = [
-
                 {
-
                     "exporter": None,
                     "importer": None,
                     "currency": "EUR",
                     "procedure": "4200",
-                    "terms": "CIF"
-
+                    "terms": "CIF",
+                    "delivery_country": "DE",
+                    "delivery_city": "Rotterdam"
                 }
-
                 for _ in range(invoice_count)
-
             ]
-
             if mode == "auto":
-
                 st.session_state.split_matrix = (
-
                     automatic_split(
-
                         groups,
-
                         invoice_count
-
                     )
-
                 )
-
             else:
-
                 st.session_state.split_matrix = [
-
                     [0] * len(groups)
-
                     for _ in range(invoice_count)
-
                 ]
-
             st.session_state.pop("final_invoices", None)
-
             st.rerun()
-
         if st.button(
-
             tr(
-
                 "← Retour étape 2",
-
                 "← 返回第二步"
-
             )
-
         ):
-
             st.session_state.step = 2
-
             st.rerun()
-
         st.stop()
-
     # --------------------------------------------------------
     # AFFICHAGE DU MODE
     # --------------------------------------------------------
-
     st.divider()
-
     if mode == "manual":
-
         valid_editor = manual_mode(
-
             groups,
-
             invoice_count
-
         )
-
         if not valid_editor:
-
             st.stop()
-
     else:
-
         automatic_mode(
-
             groups,
-
             invoice_count
-
         )
-
     # --------------------------------------------------------
     # VERIFICATION DE LA REPARTITION
     # --------------------------------------------------------
-
     matrix = st.session_state.split_matrix
-
     invoices = generate_invoices(
-
         groups,
-
         matrix
-
     )
-
     distributed = sum(
-
         sum(row) for row in matrix
-
     )
-
     remaining = total_cartons - distributed
-
     st.divider()
-
     st.subheader(
-
         tr(
-
             "📊 Récapitulatif général",
-
             "📊 发票汇总"
-
         )
-
     )
-
     t1, t2, t3 = st.columns(3)
-
     t1.metric(
-
         tr("Total cartons", "总箱数"),
-
         total_cartons
-
     )
-
     t2.metric(
-
         tr("Répartis", "已分配"),
-
         distributed
-
     )
-
     t3.metric(
-
         tr("Restants", "剩余箱数"),
-
         remaining
-
     )
-
     st.progress(
-
         min(
-
             1.0,
-
             distributed / total_cartons
-
         )
-
     )
-
     show_summary(invoices)
-
     complete = True
-
     if remaining != 0:
-
         complete = False
-
         st.warning(
-
             tr(
-
                 f"Il reste {remaining} cartons à répartir.",
-
                 f"还有 {remaining} 箱未分配。"
-
             )
-
         )
-
     empty_invoices = [
-
         i + 1
-
         for i, items in enumerate(invoices)
-
         if not items
-
     ]
-
     if empty_invoices:
-
         complete = False
-
         st.warning(
-
             tr(
-
                 "Factures vides : ",
-
                 "空发票："
-
             )
-
             + ", ".join(map(str, empty_invoices))
-
         )
-
     for group in groups:
-
         gid = group["id"]
-
         allocated = sum(
-
             row[gid] for row in matrix
-
         )
-
         if allocated != group["cartons"]:
-
             complete = False
-
     if complete:
-
         all_items = [
-
             item
-
             for invoice in invoices
-
             for item in invoice
-
         ]
-
         if totals(all_items) != totals(articles):
-
             complete = False
-
             st.error(
-
                 tr(
-
                     "Erreur de conservation des totaux.",
-
                     "拆分前后总数不一致。"
-
                 )
-
             )
-
     if complete:
-
         st.success(
-
             tr(
-
                 "✅ Tous les articles sont répartis. "
                 "Cartons, pièces, poids et valeur conservés.",
-
                 "✅ 所有商品已分配，箱数、件数、"
                 "重量和货值核对一致。"
-
             )
-
         )
-
     # --------------------------------------------------------
     # NAVIGATION
     # --------------------------------------------------------
-
     st.divider()
-
     left, middle, right = st.columns([1, 2, 1])
-
     if left.button(
-
         tr(
-
             "← Précédent",
-
             "← 上一步"
-
         ),
-
         use_container_width=True
-
     ):
-
         st.session_state.step = 2
-
         st.rerun()
-
     if right.button(
-
         tr(
-
             "Suivant → Export",
-
             "下一步 → 导出"
-
         ),
-
         type="primary",
-
         disabled=not complete,
-
         use_container_width=True
-
     ):
-
         st.session_state.final_invoices = deepcopy(
-
             invoices
-
         )
-
         st.session_state.final_partners = deepcopy(
-
             st.session_state.split_partners
-
         )
-
         st.session_state.step = 4
-
         st.rerun()
