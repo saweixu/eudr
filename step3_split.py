@@ -767,17 +767,7 @@ def partner_selector(path, label, invoice_index, field):
 
             label,
 
-            [
-
-                tr(
-
-                    "Disponible prochainement",
-
-                    "即将开放"
-
-                )
-
-            ],
+            [tr("Disponible prochainement", "即将开放")],
 
             disabled=True,
 
@@ -803,7 +793,70 @@ def partner_selector(path, label, invoice_index, field):
 
         return
 
-    options = [None] + list(range(len(records)))
+    def company_name(record):
+
+        if not record:
+            return ""
+
+        return next(
+
+            (
+                clean(value)
+                for value in record.values()
+                if clean(value)
+            ),
+
+            ""
+
+        )
+
+    # Exclure les importateurs déjà sélectionnés
+
+    used_importers = set()
+
+    if field == "importer":
+
+        for index, partner in enumerate(partners):
+
+            if index == invoice_index:
+                continue
+
+            importer = partner.get("importer")
+
+            if importer:
+
+                used_importers.add(
+
+                    normalize(company_name(importer))
+
+                )
+
+    available = []
+
+    for record in records:
+
+        name = company_name(record)
+
+        if not name:
+            continue
+
+        if (
+            field == "importer"
+            and normalize(name) in used_importers
+        ):
+            continue
+
+        available.append(record)
+
+    previous = partners[invoice_index].get(field)
+
+    options = [None] + list(range(len(available)))
+
+    default = 0
+
+    if previous in available:
+
+        default = available.index(previous) + 1
 
     def display(index):
 
@@ -811,31 +864,7 @@ def partner_selector(path, label, invoice_index, field):
 
             return tr("Choisir...", "请选择...")
 
-        record = records[index]
-
-        return next(
-
-            (
-
-                clean(value)
-
-                for value in record.values()
-
-                if clean(value)
-
-            ),
-
-            str(index + 1)
-
-        )
-
-    previous = partners[invoice_index].get(field)
-
-    default = 0
-
-    if previous in records:
-
-        default = records.index(previous) + 1
+        return company_name(available[index])
 
     selected = st.selectbox(
 
@@ -848,18 +877,15 @@ def partner_selector(path, label, invoice_index, field):
         format_func=display,
 
         key=(
-
             f"partner_{field}_{invoice_index}_"
-
             f"{st.session_state.split_id}"
-
         )
 
     )
 
     partners[invoice_index][field] = (
 
-        records[selected]
+        available[selected]
 
         if selected is not None
 
@@ -867,8 +893,26 @@ def partner_selector(path, label, invoice_index, field):
 
     )
 
+    if field == "importer" and not available:
+
+        st.warning(
+
+            tr(
+
+                "Aucun importateur disponible.",
+
+                "没有可用的进口商。"
+
+            )
+
+        )
+
 
 def show_partners(invoice_index):
+
+    partner = st.session_state.split_partners[invoice_index]
+
+    mode = st.session_state.saved_split_mode
 
     c1, c2 = st.columns(2)
 
@@ -897,6 +941,85 @@ def show_partners(invoice_index):
             invoice_index,
 
             "importer"
+
+        )
+
+    c3, c4, c5 = st.columns(3)
+
+    currencies = ["EUR", "USD"]
+
+    procedures = ["4200", "4000"]
+
+    terms = ["CIF", "CIP", "FOB", "DAP", "DDP", "EXW"]
+
+    automatic = mode == "auto"
+
+    if automatic:
+
+        partner["currency"] = "EUR"
+        partner["procedure"] = "4200"
+        partner["terms"] = "CIF"
+
+    with c3:
+
+        partner["currency"] = st.selectbox(
+
+            tr("💶 Currency", "💶 申报货币"),
+
+            currencies,
+
+            index=currencies.index(
+                partner.get("currency", "EUR")
+            ),
+
+            disabled=automatic,
+
+            key=(
+                f"currency_{invoice_index}_"
+                f"{st.session_state.split_id}"
+            )
+
+        )
+
+    with c4:
+
+        partner["procedure"] = st.selectbox(
+
+            tr("📋 Procedure", "📋 递延方式"),
+
+            procedures,
+
+            index=procedures.index(
+                partner.get("procedure", "4200")
+            ),
+
+            disabled=automatic,
+
+            key=(
+                f"procedure_{invoice_index}_"
+                f"{st.session_state.split_id}"
+            )
+
+        )
+
+    with c5:
+
+        partner["terms"] = st.selectbox(
+
+            tr("🚢 Delivery Terms", "🚢 运输条款"),
+
+            terms,
+
+            index=terms.index(
+                partner.get("terms", "CIF")
+            ),
+
+            disabled=automatic,
+
+            key=(
+                f"terms_{invoice_index}_"
+                f"{st.session_state.split_id}"
+            )
 
         )
 
