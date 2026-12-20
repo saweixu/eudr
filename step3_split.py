@@ -1,6 +1,8 @@
 import streamlit as st
 import pandas as pd
 import random
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import hashlib
 import json
 from decimal import Decimal, ROUND_HALF_UP
@@ -523,6 +525,18 @@ def partner_selector(path, label, invoice_index, field):
         )
 
 
+def browser_day():
+    zone = getattr(st.context, "timezone", None)
+    if zone:
+        try:
+            return datetime.now(ZoneInfo(zone)).date()
+        except (KeyError, ValueError):
+            pass
+    st.error(tr("Fuseau du navigateur indisponible. Vérifie Streamlit et tzdata puis recharge la page.",
+                "无法读取浏览器时区，请检查 Streamlit 和 tzdata 后刷新页面。"))
+    st.stop()
+
+
 def show_partners(invoice_index):
     partner = st.session_state.split_partners[invoice_index]
     mode = st.session_state.saved_split_mode
@@ -589,6 +603,29 @@ def show_partners(invoice_index):
                 f"{st.session_state.split_id}"
             )
         )
+    # Date propre à la facture, indépendante du mode de répartition
+    day = partner.get("creation_day") or browser_day()
+    partner["creation_day"] = day
+    stamp = f"{st.session_state.split_id}_{invoice_index}_{day.isoformat()}"
+    use_day = st.checkbox(
+        tr(f"Invoice Date — Utiliser la date de création ({day:%d/%m/%Y})",
+           f"发票日期 — 使用创建日期（{day:%d/%m/%Y}）"),
+        value=partner.get("use_creation_day", True),
+        key=f"use_day_{stamp}"
+    )
+    partner["use_creation_day"] = use_day
+    if use_day:
+        partner["invoice_date"] = day
+    else:
+        chosen = st.date_input(
+            tr("Date de cette facture", "本张发票日期"),
+            value=partner.get("custom_day", day),
+            format="DD/MM/YYYY",
+            key=f"custom_day_{stamp}"
+        )
+        partner["custom_day"] = chosen
+        partner["invoice_date"] = chosen
+
     methods = ["1", "6"]
     current = partner.get("calculation_method", "1" if automatic else None)
     if current not in methods:
@@ -966,6 +1003,9 @@ def show_summary(invoices):
         rows.append({
             tr("Facture", "发票"):
                 f"INV {i+1:02d}",
+            tr("Date de facture", "发票日期"):
+                st.session_state.split_partners[i]["invoice_date"].strftime("%d/%m/%Y")
+                if st.session_state.split_partners[i].get("invoice_date") else "—",
             tr("Méthode de calcul", "估价方法"):
                 st.session_state.split_partners[i].get("calculation_method") or "—",
             tr("Articles", "商品行数"):
@@ -1131,6 +1171,7 @@ def render_step3():
             st.session_state.split_id = split_id
             st.session_state.split_position = 0
             st.session_state.split_revision = 0
+            creation_day = browser_day()
             st.session_state.split_partners = [
                 {
                     "exporter": None,
@@ -1140,6 +1181,9 @@ def render_step3():
                     "terms": "CIF",
                     "delivery_country": "DE",
                     "delivery_city": "Rotterdam",
+                    "creation_day": creation_day,
+                    "invoice_date": creation_day,
+                    "use_creation_day": True,
                     "calculation_method": "1" if mode == "auto" else None
                 }
                 for _ in range(invoice_count)
@@ -1266,6 +1310,9 @@ def render_step3():
                     "拆分前后总数不一致。"
                 )
             )
+    if any(not p.get("invoice_date") for p in st.session_state.split_partners):
+        complete = False
+        st.warning(tr("Renseigne la date de chaque facture.", "请填写每张发票的日期。"))
     pending = [str(i+1) for i, p in enumerate(st.session_state.split_partners)
                if p.get("calculation_method") not in ("1", "6")]
     if pending:
