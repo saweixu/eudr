@@ -794,7 +794,7 @@ def render_step2(
         if current_position not in positions:
             current_position = positions[0]
 
-        def article_label(i):
+                def article_label(i):
 
             item = corrected[i]
 
@@ -806,7 +806,9 @@ def render_step2(
             elif is_risky(item):
                 symbol = "⚠️ "
 
-            return (
+            # Informations principales
+
+            label = (
 
                 f"{symbol}{i+1} — "
 
@@ -817,6 +819,32 @@ def render_step2(
                 f"{item['Chinese']}"
 
             )
+
+            # Mesures douanières
+
+            alerts = []
+
+            if item.get("EUDR"):
+
+                alerts.append("🌳 EUDR")
+
+            if item.get("CBAM"):
+
+                alerts.append("🏭 CBAM")
+
+            if item.get("Antidumping"):
+
+                alerts.append(
+                    tr("🔴 ANTI DUMPING", "🔴 反倾销")
+                )
+
+            # Ajouter uniquement les mesures concernées
+
+            if alerts:
+
+                label += " | " + " | ".join(alerts)
+
+            return label
 
         selected = st.selectbox(
 
