@@ -559,7 +559,9 @@ def show_partners(invoice_index):
     currencies = ["EUR", "USD"]
     procedures = ["4200", "4000"]
     terms = ["CIF", "CIP", "FOB", "DAP", "DDP", "EXW"]
-    automatic = mode == "auto"
+    automatic = mode == "auto" or (
+        mode == "semi" and invoice_index >= st.session_state.manual_count
+    )
     if automatic:
         partner["currency"] = "EUR"
         partner["procedure"] = "4200"
@@ -739,7 +741,42 @@ def show_articles(items):
 # ============================================================
 
 
-def manual_mode(groups, invoice_count):
+def remaining_groups(groups, matrix, first_auto):
+    # Les colonnes restent alignées sur les groupes de la facture OG.
+    remaining = []
+    capacity = 0
+    for g in groups:
+        used = sum(row[g["id"]] for row in matrix[:first_auto])
+        left = g["cartons"] - used
+        if left < 0 or (g["locked"] and left not in (0, g["cartons"])):
+            raise ValueError(tr("Répartition manuelle invalide.", "手动分配无效。"))
+        remaining.append(dict(g, cartons=left))
+        capacity += int(left > 0) if g["locked"] else left
+    return remaining, capacity
+
+
+def allocate_balance(groups, first_auto):
+    state = st.session_state
+    matrix = state.split_matrix
+    count = len(matrix) - first_auto
+    remaining, capacity = remaining_groups(groups, matrix, first_auto)
+    if capacity < count or any(sum(row) == 0 for row in matrix[:first_auto]):
+        st.error(tr("Vérifie les factures manuelles et le solde disponible.",
+                    "请检查手动发票和剩余箱数。"))
+        st.stop()
+    tail = automatic_split(remaining, count)
+    if any(not sum(row) for row in tail) or any(
+        sum(row[g["id"]] for row in tail) != g["cartons"] for g in remaining
+    ):
+        st.error(tr("Répartition incomplète.", "分配未完成。"))
+        st.stop()
+    matrix[first_auto:] = tail
+    state.semi_ready = True
+    state.split_revision += 1
+    st.rerun()
+
+
+def manual_mode(groups, invoice_count, first_auto=0):
     matrix = st.session_state.split_matrix
     position = st.session_state.split_position
     st.subheader(
@@ -763,7 +800,7 @@ def manual_mode(groups, invoice_count):
     def refresh_editor():
         st.session_state.split_revision += 1
         st.rerun()
-    if position == invoice_count - 1:
+    if not first_auto and position == invoice_count - 1:
         if st.button(
             tr(
                 "📦 Attribuer tout le solde",
@@ -940,7 +977,7 @@ def manual_mode(groups, invoice_count):
             "Valider et suivante →",
             "确认并进入下一张 →"
         ),
-        disabled=position == invoice_count - 1,
+        disabled=position == (first_auto or invoice_count) - 1,
         type="primary",
         use_container_width=True
     ):
@@ -954,13 +991,43 @@ def manual_mode(groups, invoice_count):
         else:
             st.session_state.split_position += 1
             refresh_editor()
+    if first_auto:
+        balance, capacity = remaining_groups(groups, matrix, first_auto)
+        count = invoice_count - first_auto
+        left = sum(g["cartons"] for g in balance)
+        st.info(tr(f"Solde pour {count} factures automatiques : {left} cartons · moyenne {left/count:.2f}",
+                   f"剩余 {left} 箱，自动分配至 {count} 张发票，平均 {left/count:.2f} 箱。"))
+        if capacity < count:
+            st.warning(tr(f"Le solde permet seulement {capacity} factures non vides. Libère des cartons.",
+                          f"剩余商品最多可分配至 {capacity} 张非空发票，请减少手动分配的箱数。"))
+        if position == first_auto - 1:
+            missing = [str(i+1) for i in range(first_auto)
+                       if not sum(matrix[i]) or not st.session_state.split_partners[i].get("calculation_method")]
+            if missing:
+                st.warning(tr("Vérifie les cartons et la méthode des factures ",
+                              "请检查以下发票的箱数和估价方法：") + ", ".join(missing))
+            if st.button(tr(f"Valider et répartir le solde sur {count} factures →",
+                            f"确认并自动分配至剩余 {count} 张发票 →"),
+                         disabled=bool(missing) or capacity < count, type="primary"):
+                allocate_balance(groups, first_auto)
     return True
 # ============================================================
 # MODE AUTOMATIQUE
 # ============================================================
 
 
-def automatic_mode(groups, invoice_count):
+def automatic_mode(groups, invoice_count, first_auto=0):
+    if first_auto:
+        st.success(tr(f"Factures 1 à {first_auto} conservées. Seules les factures {first_auto+1} à {invoice_count} seront recalculées.",
+                      f"保留前 {first_auto} 张手动发票，仅重新分配第 {first_auto+1} 至 {invoice_count} 张发票。"))
+        if st.button(tr("Modifier la partie manuelle et libérer les cartons automatiques",
+                        "返回手动分配并释放自动分配的箱数")):
+            state = st.session_state
+            state.split_matrix[first_auto:] = [[0] * len(groups) for _ in range(invoice_count-first_auto)]
+            state.semi_ready = False
+            state.split_position = first_auto - 1
+            state.split_revision += 1
+            st.rerun()
     if st.button(
         tr(
             "🔄 Nouvelle répartition aléatoire",
@@ -968,6 +1035,8 @@ def automatic_mode(groups, invoice_count):
         ),
         use_container_width=True
     ):
+        if first_auto:
+            allocate_balance(groups, first_auto)
         st.session_state.split_matrix = automatic_split(
             groups,
             invoice_count
@@ -980,7 +1049,7 @@ def automatic_mode(groups, invoice_count):
             "Consulter une facture",
             "查看发票"
         ),
-        range(invoice_count),
+        range(first_auto, invoice_count),
         format_func=lambda i: tr(
             f"Facture {i+1}",
             f"发票 {i+1}"
@@ -1100,26 +1169,31 @@ def render_step3():
             key="split_count"
         ))
     with params2:
+        modes = ["manual", "auto", "semi"]
+        labels = [tr("Manuel", "手动"), tr("Automatique", "自动"), tr("Semi-auto", "半自动")]
         mode = st.radio(
-            tr(
-                "Mode de création",
-                "拆分方式"
-            ),
-            ["manual", "auto"],
-            format_func=lambda value: (
-                tr("✋ Manuel", "✋ 手动拆分")
-                if value == "manual"
-                else tr("⚙️ Automatique", "⚙️ 自动拆分")
-            ),
-            index=(
-                1 if st.session_state.get(
-                    "saved_split_mode"
-                ) == "auto"
-                else 0
-            ),
-            horizontal=True,
-            key="split_mode"
+            tr("Mode de création", "拆分方式"), modes,
+            format_func=lambda value: labels[modes.index(value)],
+            index=modes.index(st.session_state.get("saved_split_mode", "manual")),
+            horizontal=True, key="split_mode"
         )
+    first_auto = 0
+    if mode == "semi":
+        if invoice_count < 2:
+            st.info(tr("Choisis au moins deux factures.", "请至少选择两张发票。"))
+            if st.button(tr("← Retour étape 2", "← 返回第二步")):
+                st.session_state.step = 2
+                st.rerun()
+            st.stop()
+        first_auto = int(st.number_input(
+            tr("Nombre de premières factures à préparer à la main", "前几张发票手动分配"),
+            min_value=1, max_value=invoice_count-1,
+            value=min(invoice_count-1, st.session_state.get("manual_count", 2)),
+            step=1, key=f"semi_count_{invoice_count}"
+        ))
+        st.session_state.manual_count = first_auto
+        st.caption(tr(f"{first_auto} manuelles + {invoice_count-first_auto} automatiques",
+                      f"手动 {first_auto} 张 + 自动 {invoice_count-first_auto} 张"))
     st.session_state.saved_invoice_count = invoice_count
     st.session_state.saved_split_mode = mode
     average = total_cartons / invoice_count
@@ -1139,7 +1213,8 @@ def render_step3():
             "sheet": st.session_state.selected_sheet,
             "articles": articles,
             "count": invoice_count,
-            "mode": mode
+            "mode": mode,
+            "first_auto": first_auto
         },
         sort_keys=True,
         default=str,
@@ -1171,6 +1246,8 @@ def render_step3():
             st.session_state.split_id = split_id
             st.session_state.split_position = 0
             st.session_state.split_revision = 0
+            st.session_state.semi_ready = False
+            st.session_state.pop("editor_base_key", None)
             creation_day = browser_day()
             st.session_state.split_partners = [
                 {
@@ -1184,9 +1261,9 @@ def render_step3():
                     "creation_day": creation_day,
                     "invoice_date": creation_day,
                     "use_creation_day": True,
-                    "calculation_method": "1" if mode == "auto" else None
+                    "calculation_method": "1" if (mode == "auto" or (mode == "semi" and i >= first_auto)) else None
                 }
-                for _ in range(invoice_count)
+                for i in range(invoice_count)
             ]
             if mode == "auto":
                 st.session_state.split_matrix = (
@@ -1215,17 +1292,19 @@ def render_step3():
     # AFFICHAGE DU MODE
     # --------------------------------------------------------
     st.divider()
-    if mode == "manual":
+    if mode == "manual" or (mode == "semi" and not st.session_state.get("semi_ready", False)):
         valid_editor = manual_mode(
             groups,
-            invoice_count
+            invoice_count,
+            first_auto
         )
         if not valid_editor:
             st.stop()
     else:
         automatic_mode(
             groups,
-            invoice_count
+            invoice_count,
+            first_auto
         )
     # --------------------------------------------------------
     # VERIFICATION DE LA REPARTITION
