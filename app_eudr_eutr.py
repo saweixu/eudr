@@ -1625,7 +1625,6 @@ def duty_panel(items):
     source = tr("Taux de la base", "数据库税率")
     rate_col = tr("Taux (%)", "税率 (%)")
     amount = tr("Droits estimés", "预估关税")
-    origin = tr("Origine du taux", "税率来源")
     manual = {}
     if missing:
         st.info(tr(
@@ -1679,19 +1678,17 @@ def duty_panel(items):
         duty = None
         if rate is None:
             pending += 1
-            label = tr("À compléter", "待填写")
         else:
             duty = (base * rate / Decimal("100")).quantize(
                 Decimal("0.01"), rounding=ROUND_HALF_UP)
             total += duty
-            label = tr("Manuel", "手动") if n in manual else x.get("Source", "—")
         rows.append({
             a:n, desc:x["Description"], tr("Description CN", "中文品名"):x["Chinese"],
             "HS Code":x["HS"], tr("Pièces", "件数"):qty,
             tr("Valeur unitaire", "申报单价"):float(unit),
             tr("Base de calcul", "计税金额"):float(base),
             rate_col:float(rate) if rate is not None else None,
-            origin:label, amount:float(duty) if duty is not None else None
+            amount:float(duty) if duty is not None else None
         })
     title = (tr("Total partiel", "已计算关税小计") if pending
              else tr("Total des droits estimés", "预估关税合计"))
@@ -1763,7 +1760,7 @@ with pd.ExcelWriter(
 
         ws.freeze_panes = "C2"
 
-        ws.auto_filter.ref = (f"A1:J{ws.max_row-1}" if ws.title == "Duty Estimate" else ws.dimensions)
+        ws.auto_filter.ref = (f"A1:I{ws.max_row-1}" if ws.title == "Duty Estimate" else ws.dimensions)
 
         for column in ws.columns:
 
