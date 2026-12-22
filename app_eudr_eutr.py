@@ -17,7 +17,7 @@ from step4_export import render_step4
 # ============================================================
 
 st.set_page_config(
-    page_title="Customs Invoice Manager POWERED by Athina Logistics",
+    page_title="Customs Invoice Manager — SaW-X",
     page_icon="📦",
     layout="wide"
 )
@@ -895,18 +895,7 @@ def build_table(articles):
 # EN-TETE
 # ============================================================
 
-logo_path = ROOT / "logo.png"
-
-if logo_path.is_file():
-    logo_col, title_col, lang_col = st.columns(
-        [1, 6, 1.2], vertical_alignment="center"
-    )
-    with logo_col:
-        st.image(str(logo_path), width=95)
-else:
-    title_col, lang_col = st.columns(
-        [7, 1.2], vertical_alignment="center"
-    )
+title_col, lang_col = st.columns([7, 1.2], vertical_alignment="center")
 
 with title_col:
     title = tr("Customs Invoice Manager", "海关发票管理系统")
@@ -918,7 +907,7 @@ with title_col:
                 {title}
             </div>
             <div style="font-size:13px;font-weight:500;color:#8492A6;letter-spacing:1.5px;">
-                POWERED BY <strong>Athina Logistics</strong>
+                <strong>SaW-X</strong>
             </div>
         </div>
         """,
