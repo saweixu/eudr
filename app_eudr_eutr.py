@@ -1211,23 +1211,7 @@ try:
 
     )
 
-    previous_sheet = st.session_state.get(
-        "selected_sheet",
-        default_sheet
-    )
-
-    if previous_sheet not in sheet_names:
-        previous_sheet = default_sheet
-
-    sheet = st.selectbox(
-
-        tr("Feuille Excel", "Excel工作表"),
-
-        sheet_names,
-
-        index=sheet_names.index(previous_sheet)
-
-    )
+    sheet = default_sheet
 
     st.session_state.selected_sheet = sheet
 
