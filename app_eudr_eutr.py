@@ -4,8 +4,9 @@ import re
 import hashlib
 
 from pathlib import Path
+from openpyxl.styles import Font
 from io import BytesIO
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from openpyxl import load_workbook
 from openpyxl.styles.colors import COLOR_INDEX
 from step2_hs import render_step2
@@ -1589,6 +1590,132 @@ else:
 
 
 # ============================================================
+# ESTIMATION DES DROITS — TOUS LES ARTICLES DE L'ETAPE 1
+# ============================================================
+
+def simple_percent(value):
+    match = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*%", clean(value))
+    return Decimal(match[1].replace(",", ".")) if match else None
+
+
+def estimated_rates(items):
+    rates, missing = {}, []
+    for item in items:
+        n = item["Article"]
+        rate = simple_percent(item.get("Duty"))
+        other = simple_percent(item.get("TaricDuty"))
+        if rate is not None and (not item.get("DutyConflict") or rate == other):
+            rates[n] = rate
+        else:
+            missing.append(item)
+    return rates, missing
+
+
+def duty_panel(items):
+    st.divider()
+    st.subheader(tr("Estimation des droits de douane", "预估关税"))
+    st.caption(tr(
+        "Tous les articles, indépendamment des filtres. Pièces × valeur unitaire × taux / 100. "
+        "Montants dans la devise de la facture, hors TVA et antidumping.",
+        "按全部商品计算，不受筛选影响。件数 × 申报单价 × 税率 ÷ 100。金额使用发票币种，不含增值税及反倾销税。"
+    ))
+    rates, missing = estimated_rates(items)
+    a = tr("Article", "序号")
+    desc = tr("Description EN", "英文品名")
+    source = tr("Taux de la base", "数据库税率")
+    rate_col = tr("Taux (%)", "税率 (%)")
+    amount = tr("Droits estimés", "预估关税")
+    origin = tr("Origine du taux", "税率来源")
+    manual = {}
+    if missing:
+        st.info(tr(
+            "Taux absent, complexe ou contradictoire ? Saisis le taux vérifié dans la dernière colonne "
+            "(6,5 pour 6,5 %). Laisse vide si inconnu. Pour un droit avec minimum ou maximum, "
+            "utilise uniquement un taux effectif vérifié.",
+            "缺失、复合或冲突税率请在最后一列输入核实后的百分数（6.5 代表 6.5%）。未知请留空。"
+            "有最低或最高税额限制时，仅填写已核实的实际税率。"
+        ))
+        signature = repr((st.session_state.invoice_id, st.session_state.selected_sheet,
+                          [(x["OriginalRows"], x["HS"], x["Duty"], x.get("TaricDuty")) for x in missing]))
+        token = hashlib.sha256(signature.encode()).hexdigest()
+        saved = st.session_state.setdefault("manual_duty_rates", {}).setdefault(token, {})
+        key = "duty_editor_" + token + st.session_state.language
+        if key not in st.session_state or st.session_state.get("duty_active") != key:
+            st.session_state.duty_initial = dict(saved)
+            st.session_state.duty_active = key
+        inputs = []
+        for x in missing:
+            n = x["Article"]
+            label = localize_measure(x["Duty"]) or "—"
+            if x.get("DutyConflict"):
+                label += " | TARIC " + localize_measure(x.get("TaricDuty") or "—")
+            inputs.append({a:n, desc:x["Description"], "HS Code":x["HS"], source:label,
+                           rate_col:st.session_state.duty_initial.get(n)})
+        frame = pd.DataFrame(inputs)
+        frame[rate_col] = frame[rate_col].astype("float64")
+        edited = st.data_editor(
+            frame, hide_index=True, use_container_width=True, num_rows="fixed",
+            disabled=[a, desc, "HS Code", source], key=key,
+            column_config={rate_col: st.column_config.NumberColumn(
+                rate_col, min_value=0.0, step=0.0001, format="%.4f", required=False)}
+        )
+        saved.clear()
+        for _, entry in edited.iterrows():
+            v = entry[rate_col]
+            if pd.notna(v) and Decimal(str(v)).is_finite() and v >= 0:
+                n = int(entry[a])
+                saved[n] = float(v)
+                manual[n] = Decimal(str(v))
+
+    rows = []
+    total = Decimal("0")
+    pending = 0
+    for x in items:
+        n = x["Article"]
+        rate = rates.get(n, manual.get(n))
+        unit = Decimal(str(x["UnitPrice"]))
+        qty = int(x["Pieces"])
+        base = unit * qty
+        duty = None
+        if rate is None:
+            pending += 1
+            label = tr("À compléter", "待填写")
+        else:
+            duty = (base * rate / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP)
+            total += duty
+            label = tr("Manuel", "手动") if n in manual else x.get("Source", "—")
+        rows.append({
+            a:n, desc:x["Description"], tr("Description CN", "中文品名"):x["Chinese"],
+            "HS Code":x["HS"], tr("Pièces", "件数"):qty,
+            tr("Valeur unitaire", "申报单价"):float(unit),
+            tr("Base de calcul", "计税金额"):float(base),
+            rate_col:float(rate) if rate is not None else None,
+            origin:label, amount:float(duty) if duty is not None else None
+        })
+    title = (tr("Total partiel", "已计算关税小计") if pending
+             else tr("Total des droits estimés", "预估关税合计"))
+    formatted = f"{total:,.2f}"
+    if st.session_state.language == "FR":
+        formatted = formatted.replace(",", " ").replace(".", ",")
+    c1, c2, c3 = st.columns(3)
+    c1.metric(title, formatted)
+    c2.metric(tr("Articles calculés", "已计算商品行数"), len(items)-pending)
+    c3.metric(tr("Taux à compléter", "待填写税率行数"), pending)
+    if pending:
+        st.warning(tr("Le total exclut les lignes sans taux. Un taux de 0 % est comptabilisé.",
+                      "合计不包括税率为空的商品。0% 税率已计入。"))
+    table = pd.DataFrame(rows)
+    st.dataframe(table, hide_index=True, use_container_width=True,
+                 column_config={amount:st.column_config.NumberColumn(amount, format="%.2f")})
+    rows.append({desc:title, amount:float(total)})
+    return pd.DataFrame(rows)
+
+
+duty_report = duty_panel(articles)
+
+
+# ============================================================
 # TELECHARGER LE RESULTAT DE L'ANALYSE
 # ============================================================
 
@@ -1625,11 +1752,18 @@ with pd.ExcelWriter(
 
     )
 
+    duty_report.to_excel(writer, sheet_name="Duty Estimate", index=False)
+    duty_ws = writer.book["Duty Estimate"]
+    for row in duty_ws.iter_rows(min_row=2, min_col=duty_ws.max_column):
+        row[0].number_format = "#,##0.00"
+    for cell in duty_ws[duty_ws.max_row]:
+        cell.font = Font(bold=True)
+
     for ws in writer.book.worksheets:
 
         ws.freeze_panes = "C2"
 
-        ws.auto_filter.ref = ws.dimensions
+        ws.auto_filter.ref = (f"A1:J{ws.max_row-1}" if ws.title == "Duty Estimate" else ws.dimensions)
 
         for column in ws.columns:
 
