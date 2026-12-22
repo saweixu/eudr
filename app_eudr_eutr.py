@@ -789,6 +789,19 @@ def check_totals(original, grouped):
 # TABLEAU DES RESULTATS
 # ============================================================
 
+def localize_measure(value):
+    if st.session_state.language != "CN" or not value:
+        return value
+    text = str(value)
+    for french, chinese in (
+        ("Selon conditions TARIC", "按 TARIC 条件确定"),
+        ("à vérifier", "待核实"),
+        ("dès le", "起始日期："),
+    ):
+        text = re.sub(re.escape(french), chinese, text, flags=re.IGNORECASE)
+    return text
+
+
 def build_table(articles):
 
     result = []
@@ -803,12 +816,6 @@ def build_table(articles):
 
         else:
             control = tr("Inconnu", "未知")
-
-        status = (
-            "✅ " + x["Source"]
-            if x["Valid"]
-            else "🔴 HS CODE NO VALID"
-        )
 
         duty = x["Duty"] or "—"
 
@@ -829,7 +836,7 @@ def build_table(articles):
                 x["Chinese"],
 
             tr("Duty CN", "中国进口关税"):
-                duty,
+                localize_measure(duty),
 
             tr("Historique contrôle", "查验记录"):
                 control,
@@ -838,23 +845,20 @@ def build_table(articles):
                 display_risk(x["Risk"]),
 
             tr("Antidumping", "反倾销税"):
-                "🔴 " + x["Antidumping"]
+                "🔴 " + localize_measure(x["Antidumping"])
                 if x["Antidumping"] else "—",
 
             "EUDR":
-                "🟠 " + x["EUDR"]
+                "🟠 " + localize_measure(x["EUDR"])
                 if x["EUDR"] else "—",
 
             tr("Ancien EUTR", "原EUTR"):
-                "🟠 " + x["EUTR"]
+                "🟠 " + localize_measure(x["EUTR"])
                 if x["EUTR"] else "—",
 
             "CBAM":
-                "🟠 " + x["CBAM"]
+                "🟠 " + localize_measure(x["CBAM"])
                 if x["CBAM"] else "—",
-
-            tr("Source / Validité", "来源 / 有效性"):
-                status,
 
             tr("Cartons", "箱数"):
                 x["Cartons"],
