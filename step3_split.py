@@ -1141,10 +1141,10 @@ def render_step3():
     st.caption(
         tr(
             f"{len(source)} articles après correction • "
-            f"{len(articles)} après regroupement • "
+            f"{len(articles)} avant répartition • "
             f"{sum(g['mixed'] for g in groups)} groupes mixtes",
             f"修改后 {len(source)} 行商品 • "
-            f"合并后 {len(articles)} 行商品 • "
+            f"分配前 {len(articles)} 行商品 • "
             f"{sum(g['mixed'] for g in groups)} 组混装箱"
         )
     )
@@ -1214,7 +1214,8 @@ def render_step3():
             "articles": articles,
             "count": invoice_count,
             "mode": mode,
-            "first_auto": first_auto
+            "first_auto": first_auto,
+            "allow_merge": True
         },
         sort_keys=True,
         default=str,
