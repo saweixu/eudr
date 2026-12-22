@@ -649,7 +649,7 @@ def extract_invoice(raw, sheet_name):
 # REGROUPEMENT DES ARTICLES
 # ============================================================
 
-def group_articles(articles):
+def group_articles(articles, allow_merge=True):
 
     groups = {}
 
@@ -667,7 +667,8 @@ def group_articles(articles):
 
         # Conditions de regroupement
         can_merge = (
-            bool(article["HS"])
+            allow_merge
+            and bool(article["HS"])
             and bool(article["Description"])
             and bool(article["Chinese"])
             and article["CartonGroup"] not in shared_groups
@@ -1139,7 +1140,10 @@ if uploaded is not None:
             "articles",
             "corrected_articles",
             "allocation",
-            "selected_sheet"
+            "selected_sheet",
+            "step2_session",
+            "merge_applied",
+            "merge_preview"
         ]:
 
             st.session_state.pop(key, None)
@@ -1238,6 +1242,27 @@ except Exception as error:
 # ANALYSE AUTOMATIQUE
 # ============================================================
 
+merge_enabled = st.toggle(
+    tr("Regrouper les articles identiques", "合并相同商品"),
+    value=st.session_state.get("merge_preview", True),
+    key="merge_switch_" + st.session_state.invoice_id
+)
+st.session_state.merge_preview = merge_enabled
+if merge_enabled:
+    st.caption(tr("Regroupement à l’import et après les corrections. Les cartons mixtes restent protégés.",
+                  "导入时及修改后合并相同商品。混装箱保持完整。"))
+else:
+    st.caption(tr("Une ligne par article d’origine, même après correction. Les cartons mixtes restent indivisibles.",
+                  "保留原始商品行，修改后也不合并。混装箱不可拆分。"))
+
+merge_changed = (
+    "corrected_articles" in st.session_state
+    and merge_enabled != st.session_state.get("merge_applied", True)
+)
+if merge_changed:
+    st.warning(tr("En cliquant sur Suivant, tu réinitialiseras les corrections et la répartition. Remets le réglage précédent pour les conserver.",
+                  "点击下一步将重置商品修改和发票分配。恢复原设置可保留已有数据。"))
+
 try:
 
     with st.spinner(
@@ -1252,7 +1277,7 @@ try:
             sheet
         )
 
-        articles = group_articles(original)
+        articles = group_articles(original, allow_merge=merge_enabled)
 
         check_totals(original, articles)
 
@@ -1300,7 +1325,7 @@ m1.metric(
 )
 
 m2.metric(
-    tr("Après regroupement", "合并后商品行数"),
+    tr("Après regroupement", "合并后商品行数") if merge_enabled else tr("Sans regroupement", "未合并商品行数"),
     len(articles)
 )
 
@@ -1384,8 +1409,8 @@ else:
     st.success(
 
         tr(
-            "✅ Les totaux sont conservés après regroupement.",
-            "✅ 合并前后总数一致。"
+            "✅ Les totaux des articles sont conservés.",
+            "✅ 商品总数核对一致。"
         )
 
     )
@@ -1712,6 +1737,12 @@ with right:
 
     ):
 
+        if merge_changed:
+            for field in ("step2_session", "corrected_articles", "step2_reasons",
+                          "split_id", "split_matrix", "split_partners", "regrouped_articles",
+                          "final_invoices", "final_partners", "editor_base_key"):
+                st.session_state.pop(field, None)
+        st.session_state.merge_applied = merge_enabled
         st.session_state.step = 2
 
         st.rerun()
