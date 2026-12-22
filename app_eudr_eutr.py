@@ -1220,7 +1220,7 @@ except Exception as error:
 # ============================================================
 
 merge_enabled = st.toggle(
-    tr("Regrouper les articles identiques", "合并相同商品"),
+    tr("Regrouper les articles identiques dès l’import", "导入时合并相同商品"),
     value=st.session_state.get("merge_preview", True),
     key="merge_switch_" + st.session_state.invoice_id
 )
@@ -1229,8 +1229,8 @@ if merge_enabled:
     st.caption(tr("Regroupement à l’import et après les corrections. Les cartons mixtes restent protégés.",
                   "导入时及修改后合并相同商品。混装箱保持完整。"))
 else:
-    st.caption(tr("Une ligne par article d’origine, même après correction. Les cartons mixtes restent indivisibles.",
-                  "保留原始商品行，修改后也不合并。混装箱不可拆分。"))
+    st.caption(tr("Les lignes restent séparées pour les corrections. À l’étape 3, les articles identiques seront regroupés automatiquement, hors cartons mixtes.",
+                  "保留原始商品行，方便逐行修改。第三步自动合并相同商品，混装箱除外。"))
 
 merge_changed = (
     "corrected_articles" in st.session_state
