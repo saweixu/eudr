@@ -39,6 +39,44 @@ if st.session_state.get("language") not in ("EN", "CN"):
 st.session_state.setdefault("step", 1)
 
 
+from html import escape as html_escape
+
+
+class DutyCard:
+    colors = {
+        "blue": ("#DCEBFF", "#1956A7"),
+        "violet": ("#EDE2FF", "#6736A6"),
+        "teal": ("#CFF4F3", "#096A72"),
+        "amber": ("#FFE6C1", "#924600"),
+        "green": ("#D4F5DE", "#13663D"),
+    }
+
+    def __init__(self, column, tone):
+        self.slot = column.empty()
+        self.bg, self.ink = self.colors[tone]
+
+    def metric(self, label, value, delta=None, delta_color=None):
+        sign = ""
+        if delta is not None:
+            number = str(delta).strip()
+            arrow = "↓" if number.startswith("-") else "↑"
+            if not number.strip("+-0.,"):
+                arrow = "="
+            sign = arrow + " " + html_escape(number)
+        self.slot.markdown(
+            f'<div style="background:{self.bg} !important;color:{self.ink} !important;'
+            f'border:1px solid {self.ink}40;border-left:4px solid {self.ink};'
+            'border-radius:12px;padding:10px 13px;min-height:98px;'
+            'box-sizing:border-box;overflow-wrap:anywhere;line-height:1.28;">'
+            f'<div style="font-size:14px;font-weight:600;">{html_escape(str(label))}</div>'
+            '<div style="font-size:clamp(18px,1.45vw,25px);font-weight:750;'
+            'font-variant-numeric:tabular-nums;margin:4px 0;">'
+            f'{html_escape(str(value))}</div>'
+            f'<div style="font-size:13px;font-weight:500;">{sign}</div></div>',
+            unsafe_allow_html=True
+        )
+
+
 def tr(en, cn):
     return en if st.session_state.language == "EN" else cn
 
@@ -1127,12 +1165,12 @@ except Exception as error:
 
     d1, d2, d3 = st.columns(3)
 
-    d1.metric(
+    DutyCard(d1, "blue").metric(
         "ALL HS",
         f"{len(all_db):,}"
     )
 
-    d2.metric(
+    DutyCard(d2, "teal").metric(
         "TARIC 2026",
         f"{len(taric_db):,}"
     )
@@ -1144,7 +1182,7 @@ except Exception as error:
 
     )
 
-    d3.metric(
+    DutyCard(d3, "amber").metric(
         tr("🟡 Previously inspected HS codes", "🟡 已查验编码"),
         f"{yellow_count:,}"
     )
@@ -1403,39 +1441,39 @@ st.subheader(
 
 m1, m2, m3, m4 = st.columns(4)
 
-m1.metric(
+DutyCard(m1, "blue").metric(
     tr("Original rows", "原始商品行数"),
     len(original)
 )
 
-m2.metric(
+DutyCard(m2, "violet").metric(
     tr("After grouping", "合并后商品行数") if merge_enabled else tr("Ungrouped rows", "未合并商品行数"),
     len(articles)
 )
 
-m3.metric(
+DutyCard(m3, "blue").metric(
     tr("Cartons", "总箱数"),
     f'{totals["Cartons"]:,}'
 )
 
-m4.metric(
+DutyCard(m4, "violet").metric(
     tr("Units", "总件数"),
     f'{totals["Pieces"]:,}'
 )
 
 m5, m6, m7 = st.columns(3)
 
-m5.metric(
+DutyCard(m5, "teal").metric(
     tr("Net weight (kg)", "净重 kg"),
     f'{totals["Net"]:,.2f}'
 )
 
-m6.metric(
+DutyCard(m6, "amber").metric(
     tr("Gross weight (kg)", "毛重 kg"),
     f'{totals["Gross"]:,.2f}'
 )
 
-m7.metric(
+DutyCard(m7, "green").metric(
     tr("Total value", "总货值"),
     f'{totals["Value"]:,.2f}'
 )
@@ -1789,9 +1827,9 @@ def duty_panel(items):
     formatted = f"{total:,.2f}"
 
     c1, c2, c3 = st.columns(3)
-    c1.metric(title, formatted)
-    c2.metric(tr("Items calculated", "已计算商品行数"), len(items)-pending)
-    c3.metric(tr("Missing rates", "待填写税率行数"), pending)
+    DutyCard(c1, "green").metric(title, formatted)
+    DutyCard(c2, "teal").metric(tr("Items calculated", "已计算商品行数"), len(items)-pending)
+    DutyCard(c3, "amber").metric(tr("Missing rates", "待填写税率行数"), pending)
     if pending:
         st.warning(tr("Missing rates are excluded from the total. A 0% rate is included.",
                       "合计不包括税率为空的商品。0% 税率已计入。"))
