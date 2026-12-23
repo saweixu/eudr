@@ -1542,36 +1542,123 @@ else:
 # CARTONS PARTAGES
 # ============================================================
 
-shared_rows = [
+# Identify groups before filtering, including the first item of each group.
+mix_ids = {g: i for i, g in enumerate(dict.fromkeys(
+    x["CartonGroup"] for x in original if x["Shared"]
+), start=1)}
+mix_palette = ["DCEBFF", "FFE6C1", "D4F5DE", "EDE2FF", "CFF4F3", "FFDFE5"]
+mix_header = tr("Mixed group", "混装组")
 
-    x["ExcelRow"]
+def mix_number(item):
+    return mix_ids.get(item["CartonGroup"], 0)
 
-    for x in original
+def mix_color(number):
+    return mix_palette[(number - 1) % len(mix_palette)]
 
-    if x["Shared"]
+def mix_table(items, screen=False):
+    df = build_table(items)
+    if not mix_ids:
+        return df
+    numbers = [mix_number(item) for item in items]
+    df.insert(1, mix_header, [
+        (("📦 " if screen else "") + f"MIX-{n:02d}") if n else ""
+        for n in numbers
+    ])
+    if not screen:
+        return df
+    def highlight(row):
+        n = numbers[row.name]
+        if not n:
+            return [""] * len(row)
+        css = f"background-color: #{mix_color(n)}; color: #172941;"
+        return [css] * len(row)
+    return df.style.apply(highlight, axis=1)
 
-]
+def mixed_spans(items):
+    start = 0
+    while start < len(items):
+        number = mix_number(items[start])
+        end = start + 1
+        while number and end < len(items) and mix_number(items[end]) == number:
+            end += 1
+        yield start, end, number
+        start = end
 
-if shared_rows:
 
-    st.warning(
+def render_excel_view(items):
+    from urllib.parse import urlsplit
+    from collections import Counter
+    df = mix_table(items)
+    carton = tr("Cartons", "箱数")
+    link = tr("Link", "销售链接")
+    group_sizes = Counter(mix_number(x) for x in articles)
+    counts = Counter()
+    for x in articles:
+        counts[mix_number(x)] += int(x["Cartons"])
+    cols = list(df.columns)
+    html = ["""<style>
+    .saw-mix {overflow:auto;max-height:550px;border:1px solid #90a4b855;border-radius:10px;}
+    .saw-mix table {border-collapse:separate;border-spacing:0;width:100%;font-size:14px;}
+    .saw-mix td,.saw-mix th {border:0;border-bottom:1px solid #90a4b84d;
+        border-right:1px solid #90a4b840;padding:8px 10px;vertical-align:middle;white-space:nowrap;}
+    .saw-mix th {position:sticky;top:0;background:#e8eef6;color:#233851;text-align:left;z-index:1;}
+    .saw-mix td.bundle {text-align:center;font-weight:700;vertical-align:middle;}
+    .saw-mix td.num {text-align:right;font-variant-numeric:tabular-nums;}
+    .saw-mix td a {color:inherit;text-decoration:underline;}
+    .saw-mix tbody tr:hover td:not([rowspan]) {background:#809bbc22;}
+    </style><div class="saw-mix"><table><thead><tr>"""]
+    html.extend(f'<th>{html_escape(str(col))}</th>' for col in cols)
+    html.append("</tr></thead><tbody>")
+    values = df.to_numpy(dtype=object)
+    partial = False
+    for start, end, num in mixed_spans(items):
+        size = end - start
+        short = bool(num and size < group_sizes[num])
+        partial = partial or short
+        style = f' style="background:#{mix_color(num)};color:#172941"' if num else ""
+        for pos in range(start, end):
+            html.append(f"<tr{style}>")
+            for col, val in zip(cols, values[pos]):
+                if num and col in (mix_header, carton):
+                    if pos == start:
+                        label = f"MIX-{num:02d}" if col == mix_header else str(counts[num])
+                        if short and col == carton:
+                            label += " *"
+                        html.append(f'<td class="bundle" rowspan="{size}"{style}>{label}</td>')
+                    continue
+                raw = clean(val)
+                text = html_escape(raw)
+                if col == link and raw:
+                    try:
+                        url = urlsplit(raw)
+                        if url.scheme in ("https", "http") and url.hostname:
+                            text = f'<a href="{html_escape(raw, quote=True)}" target="_blank" rel="noopener noreferrer">{tr("Open", "打开")}</a>'
+                    except ValueError:
+                        pass
+                cls = "num" if isinstance(val, (float, int, Decimal)) else ""
+                html.append(f'<td class="{cls}">{text}</td>')
+            html.append("</tr>")
+    html.append("</tbody></table></div>")
+    if partial:
+        st.caption(tr("* Cartons for the entire mixed group. Some rows are hidden by the filter.",
+                      "* 箱数为整组混装箱总数，部分商品已被筛选隐藏。"))
+    st.html("".join(html))
 
-        tr(
 
-            "Possible mixed cartons. These items remain separate. Excel rows ",
-
-            "可能存在混装箱。相关商品暂不合并。Excel行号 "
-
-        )
-
-        + ", ".join(map(str, shared_rows))
-
-    )
+if mix_ids:
+    mixed_count = sum(bool(mix_number(x)) for x in articles)
+    st.info(tr(
+        f"📦 {len(mix_ids)} mixed groups · {mixed_count} items. Rows with the same MIX number stay together. Each mixed group shares one carton count.",
+        f"📦 共 {len(mix_ids)} 组混装，涉及 {mixed_count} 行商品。同一 MIX 编号的商品不可拆分，每组混装箱共用一个箱数。"
+    ))
 
 filters = {
 
     tr("All items", "全部商品"):
         lambda x: True,
+
+    tr("📦 Mixed cartons only", "📦 仅显示混装箱"):
+        lambda x: bool(mix_number(x)),
 
     tr("🔴 Invalid HS codes", "🔴 无效编码"):
         lambda x: not x["Valid"],
@@ -1690,37 +1777,41 @@ st.write(
 
 if filtered:
 
-    df = build_table(filtered)
+    if mix_ids and st.toggle(tr("Merge mixed carton cells", "合并混装箱单元格"),
+                             value=True, key="mix_excel_view"):
+        render_excel_view(filtered)
+    else:
+        df = mix_table(filtered, screen=True)
 
-    st.dataframe(
+        st.dataframe(
 
-        df,
+            df,
 
-        use_container_width=True,
+            use_container_width=True,
 
-        hide_index=True,
+            hide_index=True,
 
-        height=550,
+            height=550,
 
-        column_config={
+            column_config={
 
-            "HS Code": st.column_config.TextColumn(
-                "HS Code",
-                width="medium"
-            ),
+                "HS Code": st.column_config.TextColumn(
+                    "HS Code",
+                    width="medium"
+                ),
 
-            tr("Link", "销售链接"):
-                st.column_config.LinkColumn(
+                tr("Link", "销售链接"):
+                    st.column_config.LinkColumn(
 
-                    tr("Link", "销售链接"),
+                        tr("Link", "销售链接"),
 
-                    display_text=tr("Open", "打开")
+                        display_text=tr("Open", "打开")
 
-                )
+                    )
 
-        }
+            }
 
-    )
+        )
 
 else:
 
@@ -1847,7 +1938,7 @@ duty_report = duty_panel(articles)
 # TELECHARGER LE RESULTAT DE L'ANALYSE
 # ============================================================
 
-export_df = build_table(articles)
+export_df = mix_table(articles)
 
 buffer = BytesIO()
 
@@ -1867,6 +1958,29 @@ with pd.ExcelWriter(
         sheet_name="Analysis"
 
     )
+
+    if mix_ids:
+        from openpyxl.styles import PatternFill
+        analysis = writer.book["Analysis"]
+        for row_idx, item in enumerate(articles, start=2):
+            number = mix_number(item)
+            if number:
+                fill = PatternFill("solid", fgColor="FF" + mix_color(number))
+                for cell in analysis[row_idx]:
+                    cell.fill = fill
+        from openpyxl.styles import Alignment
+        for start, end, number in mixed_spans(articles):
+            if not number or end - start < 2:
+                continue
+            for field in (mix_header, tr("Cartons", "箱数")):
+                col_idx = export_df.columns.get_loc(field) + 1
+                analysis.merge_cells(start_row=start + 2, end_row=end + 1,
+                                     start_column=col_idx, end_column=col_idx)
+                cell = analysis.cell(start + 2, col_idx)
+                if field != mix_header:
+                    cell.value = sum(int(x["Cartons"]) for x in articles[start:end])
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+        analysis.freeze_panes = "C2"
 
     original_df = pd.DataFrame(original)
 
