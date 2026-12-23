@@ -18,7 +18,7 @@ from step4_export import render_step4
 # ============================================================
 
 st.set_page_config(
-    page_title="发票制作系统 | Invoice Creation System — SaW-X",
+    page_title="Customs Invoice Manager — SaW-X",
     page_icon="📦",
     layout="wide"
 )
@@ -34,7 +34,45 @@ TARIC_FILE = ROOT / "TARIC_2026_Chine_EUDR_EUTR_CBAM.xlsx"
 # LANGUE
 # ============================================================
 
-# Accueil SaW-X — ne pas charger les bases avant l'ouverture de l'outil
+if st.session_state.get("language") not in ("EN", "CN"):
+    st.session_state.language = "CN"
+st.session_state.setdefault("step", 1)
+
+
+def tr(en, cn):
+    return en if st.session_state.language == "EN" else cn
+
+
+def scroll_on_navigation():
+    screen = "home" if st.session_state.get("show_home", True) else str(st.session_state.step)
+    if st.session_state.get("_last_screen") == screen:
+        return
+    st.session_state["_last_screen"] = screen
+    import streamlit.components.v1 as components
+    components.html("""
+    <script>
+    (() => {
+        const w = window.parent;
+        function topOfPage() {
+            const d = w.document;
+            const main = d.querySelector('[data-testid="stMain"]') ||
+                         d.querySelector('section.main') || d.scrollingElement;
+            if (main) main.scrollTop = 0;
+            w.scrollTo(0, 0);
+        }
+        try {
+            topOfPage();
+            w.requestAnimationFrame(topOfPage);
+            w.setTimeout(topOfPage, 120);
+        } catch (e) { console.warn("Scroll unavailable", e); }
+    })();
+    </script>
+    """, height=0, scrolling=False)
+
+
+scroll_on_navigation()
+
+
 def open_invoices():
     st.session_state.show_home = False
 
@@ -43,14 +81,14 @@ def open_home():
     st.session_state.show_home = True
 
 
-def change_home_language():
-    st.session_state.home_lang = (
-        "EN" if st.session_state.get("home_lang", "CN") == "CN" else "CN"
+def switch_language():
+    st.session_state.language = (
+        "EN" if st.session_state.get("language", "CN") == "CN" else "CN"
     )
 
 
 def render_home():
-    cn = st.session_state.get("home_lang", "CN") == "CN"
+    cn = st.session_state.get("language", "CN") == "CN"
     st.markdown("""
     <style>
     .block-container, [data-testid="stMainBlockContainer"] {
@@ -93,7 +131,7 @@ def render_home():
     brand, lang = st.columns([4, 1])
     brand.markdown('<div class="saw-brand">SaW<span>-X</span></div>', unsafe_allow_html=True)
     lang.button("English" if cn else "中文", key="saw_lang",
-                on_click=change_home_language, use_container_width=True)
+                on_click=switch_language, use_container_width=True)
     title = "发票制作系统" if cn else "Invoice Creation System"
     subtitle = "请选择要办理的业务" if cn else "Choose a task to get started"
     st.markdown(f'<div class="saw-heading"><h1>{title}</h1><p>{subtitle}</p></div>',
@@ -118,24 +156,6 @@ if st.session_state.get("show_home", True):
     st.stop()
 
 
-if "language" not in st.session_state:
-    st.session_state.language = "CN"
-
-if "step" not in st.session_state:
-    st.session_state.step = 1
-
-
-def tr(fr, cn):
-    return fr if st.session_state.language == "FR" else cn
-
-
-def switch_language():
-    st.session_state.language = (
-        "CN" if st.session_state.language == "FR" else "FR"
-    )
-
-
-# ============================================================
 # DESIGN
 # ============================================================
 
@@ -206,14 +226,14 @@ def normalize_hs(value):
 def number(value):
 
     if value is None or clean(value) == "":
-        raise ValueError("Missing number")
+        raise ValueError(tr("Missing number", "缺少数值"))
 
     value = clean(value).replace(" ", "").replace(",", ".")
 
     result = Decimal(value)
 
     if not result.is_finite() or result < 0:
-        raise ValueError("Invalid number")
+        raise ValueError(tr("Invalid number", "数值无效"))
 
     return result
 
@@ -306,10 +326,10 @@ def risk_priority(value):
 def display_risk(value):
 
     levels = {
-        "très élevé": tr("🔴 Très élevé", "🔴 极高"),
-        "élevé": tr("🟠 Élevé", "🟠 高"),
-        "moyen": tr("🟡 Moyen", "🟡 中等"),
-        "faible": tr("🟢 Faible", "🟢 低")
+        "très élevé": tr("🔴 Very high", "🔴 极高"),
+        "élevé": tr("🟠 High", "🟠 高"),
+        "moyen": tr("🟡 Medium", "🟡 中等"),
+        "faible": tr("🟢 Low", "🟢 低")
     }
 
     return levels.get(
@@ -518,7 +538,7 @@ def load_databases(all_path, taric_path, all_time, taric_time):
     wb.close()
 
     if not all_db or not taric_db:
-        raise ValueError("Empty database")
+        raise ValueError(tr("Empty database", "数据库为空"))
 
     return all_db, taric_db
 
@@ -716,7 +736,7 @@ def extract_invoice(raw, sheet_name):
 
         raise ValueError(
             tr(
-                "Données à vérifier aux lignes Excel ",
+                "Check the data in Excel rows ",
                 "请检查以下 Excel 行的数据 "
             ) + ", ".join(map(str, errors))
         )
@@ -724,7 +744,7 @@ def extract_invoice(raw, sheet_name):
     if not articles:
 
         raise ValueError(
-            tr("Aucun article trouvé.", "未找到商品。")
+            tr("No items found.", "未找到商品。")
         )
 
     return articles, original_totals
@@ -864,7 +884,7 @@ def check_totals(original, grouped):
 
             raise ValueError(
                 tr(
-                    f"Erreur de regroupement pour {key}",
+                    f"Totals changed after grouping for {key}",
                     f"合并后总数不一致 {key}"
                 )
             )
@@ -875,15 +895,14 @@ def check_totals(original, grouped):
 # ============================================================
 
 def localize_measure(value):
-    if st.session_state.language != "CN" or not value:
-        return value
-    text = str(value)
-    for french, chinese in (
-        ("Selon conditions TARIC", "按 TARIC 条件确定"),
-        ("à vérifier", "待核实"),
-        ("dès le", "起始日期："),
+    text = clean(value)
+    for pattern, en, cn in (
+        ("Selon conditions TARIC", "Subject to TARIC conditions", "按 TARIC 条件确定"),
+        ("à vérifier", "check required", "待核实"),
+        ("dès le", "from", "起始日期："),
+        ("Aucune mesure relevée", "No measure found", "未发现相关措施"),
     ):
-        text = re.sub(re.escape(french), chinese, text, flags=re.IGNORECASE)
+        text = re.sub(re.escape(pattern), tr(en, cn), text, flags=re.IGNORECASE)
     return text
 
 
@@ -894,13 +913,13 @@ def build_table(articles):
     for x in articles:
 
         if x["Controlled"] is True:
-            control = tr("🟡 Déjà contrôlé", "🟡 已查验")
+            control = tr("🟡 Previously inspected", "🟡 已查验")
 
         elif x["Controlled"] is False:
-            control = tr("🟢 Jamais contrôlé", "🟢 从未查验")
+            control = tr("🟢 Never inspected", "🟢 从未查验")
 
         else:
-            control = tr("Inconnu", "未知")
+            control = tr("Unknown", "未知")
 
         duty = x["Duty"] or "—"
 
@@ -910,26 +929,26 @@ def build_table(articles):
 
         result.append({
 
-            tr("Article", "序号"): x["Article"],
+            tr("Item", "序号"): x["Article"],
 
-            tr("Description EN", "英文品名"):
+            tr("English description", "英文品名"):
                 x["Description"],
 
             "HS Code": x["HS"],
 
-            tr("Description CN", "中文品名"):
+            tr("Chinese description", "中文品名"):
                 x["Chinese"],
 
-            tr("Duty CN", "中国进口关税"):
+            tr("Duty (CN)", "中国进口关税"):
                 localize_measure(duty),
 
-            tr("Historique contrôle", "查验记录"):
+            tr("Inspection history", "查验记录"):
                 control,
 
-            tr("Niveau de contrôle", "查验等级"):
+            tr("Inspection risk", "查验等级"):
                 display_risk(x["Risk"]),
 
-            tr("Antidumping", "反倾销税"):
+            tr("Anti-dumping", "反倾销税"):
                 "🔴 " + localize_measure(x["Antidumping"])
                 if x["Antidumping"] else "—",
 
@@ -937,7 +956,7 @@ def build_table(articles):
                 "🟠 " + localize_measure(x["EUDR"])
                 if x["EUDR"] else "—",
 
-            tr("Ancien EUTR", "原EUTR"):
+            tr("Former EUTR", "原EUTR"):
                 "🟠 " + localize_measure(x["EUTR"])
                 if x["EUTR"] else "—",
 
@@ -948,31 +967,31 @@ def build_table(articles):
             tr("Cartons", "箱数"):
                 x["Cartons"],
 
-            tr("Pièces", "件数"):
+            tr("Units", "件数"):
                 x["Pieces"],
 
-            tr("Prix unitaire", "单价"):
+            tr("Unit price", "单价"):
                 float(x["UnitPrice"]),
 
-            tr("Valeur", "总货值"):
+            tr("Value", "总货值"):
                 float(x["Value"]),
 
             tr("Net kg", "净重 kg"):
                 float(x["Net"]),
 
-            tr("Brut kg", "毛重 kg"):
+            tr("Gross kg", "毛重 kg"):
                 float(x["Gross"]),
 
-            tr("Matière", "材质"):
+            tr("Material", "材质"):
                 x["Material"],
 
             tr("Mark", "箱唛"):
                 x["Mark"],
 
-            tr("Lien", "销售链接"):
+            tr("Link", "销售链接"):
                 x["Link"],
 
-            tr("Lignes regroupées", "合并行数"):
+            tr("Rows grouped", "合并行数"):
                 x["MergedCount"],
 
         })
@@ -1004,14 +1023,13 @@ with title_col:
     )
 
 with lang_col:
-
-    st.button(tr("Accueil", "首页"), icon=":material/home:",
-              on_click=open_home, key="saw_back", use_container_width=True)
+    st.button(tr("Home", "首页"), icon=":material/home:", on_click=open_home,
+              key="saw_back", use_container_width=True)
 
     st.button(
         "🇨🇳 中文"
-        if st.session_state.language == "FR"
-        else "🇫🇷 Français",
+        if st.session_state.language == "EN"
+        else "English",
         on_click=switch_language,
         use_container_width=True
     )
@@ -1023,11 +1041,11 @@ with lang_col:
 
 steps = [
 
-    tr("1. Importation", "1. 导入发票"),
+    tr("1. Import", "1. 导入发票"),
 
-    tr("2. Vérification HS", "2. 海关编码审核"),
+    tr("2. HS review", "2. 海关编码审核"),
 
-    tr("3. Répartition", "3. 发票拆分"),
+    tr("3. Split invoices", "3. 发票拆分"),
 
     tr("4. Export", "4. 导出")
 
@@ -1072,7 +1090,7 @@ if missing:
 
     st.error(
         tr(
-            "Fichiers de référence manquants",
+            "Missing reference files",
             "缺少数据库文件"
         )
     )
@@ -1087,7 +1105,7 @@ try:
 
     with st.spinner(
         tr(
-            "Chargement des bases douanières...",
+            "Loading customs data…",
             "正在加载海关数据库..."
         )
     ):
@@ -1128,7 +1146,7 @@ except Exception as error:
     )
 
     d3.metric(
-        tr("🟡 HS déjà contrôlés", "🟡 已查验编码"),
+        tr("🟡 Previously inspected HS codes", "🟡 已查验编码"),
         f"{yellow_count:,}"
     )
 
@@ -1136,7 +1154,7 @@ except Exception as error:
 
         st.warning(
             tr(
-                "Aucun fond jaune détecté. Vérifier les couleurs Excel.",
+                "No yellow cells detected. Check the Excel formatting.",
                 "未检测到黄色背景，请检查Excel颜色格式。"
             )
         )
@@ -1190,7 +1208,7 @@ if st.session_state.step == 4:
 
 st.header(
     tr(
-        "📂 Importation de la facture OG",
+        "📂 Import original invoice",
         "📂 导入原始发票"
     )
 )
@@ -1198,7 +1216,7 @@ st.header(
 uploaded = st.file_uploader(
 
     tr(
-        "Dépose ta facture OG ici",
+        "Upload your original invoice",
         "请上传原始发票"
     ),
 
@@ -1239,7 +1257,7 @@ if "invoice_raw" not in st.session_state:
 
     st.info(
         tr(
-            "En attente de la facture OG.",
+            "Waiting for the original invoice.",
             "等待上传原始发票。"
         )
     )
@@ -1254,15 +1272,14 @@ st.success(
 )
 
 if st.button(
-    tr("🗑️ Retirer la facture", "🗑️ 删除当前发票")
+    tr("🗑️ Remove invoice", "🗑️ 删除当前发票")
 ):
 
     language = st.session_state.language
 
-    home_lang = st.session_state.get("home_lang", "CN")
     st.session_state.clear()
-    st.session_state.home_lang = home_lang
     st.session_state.show_home = False
+    st.session_state.step = 1
 
     st.session_state.language = language
 
@@ -1311,16 +1328,16 @@ except Exception as error:
 # ============================================================
 
 merge_enabled = st.toggle(
-    tr("Regrouper les articles identiques dès l’import", "导入时合并相同商品"),
+    tr("Group identical items on import", "导入时合并相同商品"),
     value=st.session_state.get("merge_preview", True),
     key="merge_switch_" + st.session_state.invoice_id
 )
 st.session_state.merge_preview = merge_enabled
 if merge_enabled:
-    st.caption(tr("Regroupement à l’import et après les corrections. Les cartons mixtes restent protégés.",
+    st.caption(tr("Group items on import and after edits. Mixed cartons stay together.",
                   "导入时及修改后合并相同商品。混装箱保持完整。"))
 else:
-    st.caption(tr("Les lignes restent séparées pour les corrections. À l’étape 3, les articles identiques seront regroupés automatiquement, hors cartons mixtes.",
+    st.caption(tr("Keep rows separate for editing. Step 3 groups identical items automatically, except those in mixed cartons.",
                   "保留原始商品行，方便逐行修改。第三步自动合并相同商品，混装箱除外。"))
 
 merge_changed = (
@@ -1328,14 +1345,14 @@ merge_changed = (
     and merge_enabled != st.session_state.get("merge_applied", True)
 )
 if merge_changed:
-    st.warning(tr("En cliquant sur Suivant, tu réinitialiseras les corrections et la répartition. Remets le réglage précédent pour les conserver.",
+    st.warning(tr("Continuing will reset your edits and invoice split. Restore the previous setting to keep them.",
                   "点击下一步将重置商品修改和发票分配。恢复原设置可保留已有数据。"))
 
 try:
 
     with st.spinner(
         tr(
-            "Extraction et vérification des HS...",
+            "Extracting items and checking HS codes…",
             "正在提取商品并核对海关编码..."
         )
     ):
@@ -1380,7 +1397,7 @@ totals = get_totals(articles)
 
 st.subheader(
     tr(
-        "📊 Résumé de la facture",
+        "📊 Invoice summary",
         "📊 发票汇总"
     )
 )
@@ -1388,12 +1405,12 @@ st.subheader(
 m1, m2, m3, m4 = st.columns(4)
 
 m1.metric(
-    tr("Articles originaux", "原始商品行数"),
+    tr("Original rows", "原始商品行数"),
     len(original)
 )
 
 m2.metric(
-    tr("Après regroupement", "合并后商品行数") if merge_enabled else tr("Sans regroupement", "未合并商品行数"),
+    tr("After grouping", "合并后商品行数") if merge_enabled else tr("Ungrouped rows", "未合并商品行数"),
     len(articles)
 )
 
@@ -1403,24 +1420,24 @@ m3.metric(
 )
 
 m4.metric(
-    tr("Pièces", "总件数"),
+    tr("Units", "总件数"),
     f'{totals["Pieces"]:,}'
 )
 
 m5, m6, m7 = st.columns(3)
 
 m5.metric(
-    tr("Poids net kg", "净重 kg"),
+    tr("Net weight (kg)", "净重 kg"),
     f'{totals["Net"]:,.2f}'
 )
 
 m6.metric(
-    tr("Poids brut kg", "毛重 kg"),
+    tr("Gross weight (kg)", "毛重 kg"),
     f'{totals["Gross"]:,.2f}'
 )
 
 m7.metric(
-    tr("Valeur totale", "总货值"),
+    tr("Total value", "总货值"),
     f'{totals["Value"]:,.2f}'
 )
 
@@ -1464,7 +1481,7 @@ if total_errors:
     st.error(
 
         tr(
-            "Écart détecté avec les totaux de la facture OG ",
+            "Differences from original invoice totals ",
             "与原始发票合计存在差异 "
         )
 
@@ -1477,7 +1494,7 @@ else:
     st.success(
 
         tr(
-            "✅ Les totaux des articles sont conservés.",
+            "✅ Item totals match.",
             "✅ 商品总数核对一致。"
         )
 
@@ -1504,8 +1521,7 @@ if shared_rows:
 
         tr(
 
-            "Cartons potentiellement partagés. "
-            "Ces articles restent séparés. Lignes Excel ",
+            "Possible mixed cartons. These items remain separate. Excel rows ",
 
             "可能存在混装箱。相关商品暂不合并。Excel行号 "
 
@@ -1517,25 +1533,25 @@ if shared_rows:
 
 filters = {
 
-    tr("Tous les articles", "全部商品"):
+    tr("All items", "全部商品"):
         lambda x: True,
 
-    tr("🔴 HS invalides", "🔴 无效编码"):
+    tr("🔴 Invalid HS codes", "🔴 无效编码"):
         lambda x: not x["Valid"],
 
-    tr("🟡 Déjà contrôlés", "🟡 已查验"):
+    tr("🟡 Previously inspected", "🟡 已查验"):
         lambda x: x["Controlled"] is True,
 
-    tr("🔴 Très élevé", "🔴 极高"):
+    tr("🔴 Very high", "🔴 极高"):
         lambda x: risk_priority(x["Risk"]) == 4,
 
-    tr("🟠 Élevé", "🟠 高"):
+    tr("🟠 High", "🟠 高"):
         lambda x: risk_priority(x["Risk"]) == 3,
 
-    tr("🟡 Moyen", "🟡 中等"):
+    tr("🟡 Medium", "🟡 中等"):
         lambda x: risk_priority(x["Risk"]) == 2,
 
-    tr("Antidumping", "反倾销"):
+    tr("Anti-dumping", "反倾销"):
         lambda x: bool(x["Antidumping"]),
 
     "EUDR":
@@ -1547,13 +1563,13 @@ filters = {
     "CBAM":
         lambda x: bool(x["CBAM"]),
 
-    tr("Articles regroupés", "已合并商品"):
+    tr("Grouped items", "已合并商品"):
         lambda x: x["MergedCount"] > 1,
 
-    tr("Trouvés dans TARIC uniquement", "仅TARIC匹配"):
+    tr("Found only in TARIC", "仅TARIC匹配"):
         lambda x: x["Source"] == "TARIC",
 
-    tr("Duty à vérifier", "关税待核实"):
+    tr("Check duty rate", "关税待核实"):
         lambda x: x["DutyConflict"] or not x["Duty"]
 
 }
@@ -1564,7 +1580,7 @@ with f1:
 
     selected_filter = st.selectbox(
 
-        tr("Filtrer les résultats", "筛选结果"),
+        tr("Filter results", "筛选结果"),
 
         list(filters.keys())
 
@@ -1575,12 +1591,12 @@ with f2:
     search = st.text_input(
 
         tr(
-            "Rechercher un HS, une description ou un mark",
+            "Search by HS code, description or mark",
             "搜索海关编码、品名或箱唛"
         ),
 
         placeholder=tr(
-            "Exemple : backpack",
+            "Example — backpack",
             "例如：背包"
         )
 
@@ -1622,7 +1638,7 @@ st.write(
 
     tr(
 
-        f"**{len(filtered)} article(s) sur {len(articles)}**",
+        f"**Showing {len(filtered)} of {len(articles)} items**",
 
         f"**共 {len(articles)} 行，当前显示 {len(filtered)} 行**"
 
@@ -1656,12 +1672,12 @@ if filtered:
                 width="medium"
             ),
 
-            tr("Lien", "销售链接"):
+            tr("Link", "销售链接"):
                 st.column_config.LinkColumn(
 
-                    tr("Lien", "销售链接"),
+                    tr("Link", "销售链接"),
 
-                    display_text=tr("Ouvrir", "打开")
+                    display_text=tr("Open", "打开")
 
                 )
 
@@ -1673,7 +1689,7 @@ else:
 
     st.info(
         tr(
-            "Aucun résultat pour ce filtre.",
+            "No matching results.",
             "没有符合筛选条件的商品。"
         )
     )
@@ -1703,24 +1719,21 @@ def estimated_rates(items):
 
 def duty_panel(items):
     st.divider()
-    st.subheader(tr("Estimation des droits de douane", "预估关税"))
+    st.subheader(tr("Estimated customs duty", "预估关税"))
     st.caption(tr(
-        "Tous les articles, indépendamment des filtres. Pièces × valeur unitaire × taux / 100. "
-        "Montants dans la devise de la facture, hors TVA et antidumping.",
+        "Includes all items regardless of filters. Units × unit value × rate / 100. Amounts use the invoice currency and exclude VAT and anti-dumping duties.",
         "按全部商品计算，不受筛选影响。件数 × 申报单价 × 税率 ÷ 100。金额使用发票币种，不含增值税及反倾销税。"
     ))
     rates, missing = estimated_rates(items)
-    a = tr("Article", "序号")
-    desc = tr("Description EN", "英文品名")
-    source = tr("Taux de la base", "数据库税率")
-    rate_col = tr("Taux (%)", "税率 (%)")
-    amount = tr("Droits estimés", "预估关税")
+    a = tr("Item", "序号")
+    desc = tr("English description", "英文品名")
+    source = tr("Reference rate", "数据库税率")
+    rate_col = tr("Rate (%)", "税率 (%)")
+    amount = tr("Estimated duty", "预估关税")
     manual = {}
     if missing:
         st.info(tr(
-            "Taux absent, complexe ou contradictoire ? Saisis le taux vérifié dans la dernière colonne "
-            "(6,5 pour 6,5 %). Laisse vide si inconnu. Pour un droit avec minimum ou maximum, "
-            "utilise uniquement un taux effectif vérifié.",
+            "For missing, complex or conflicting rates, enter the verified percentage in the last column (6.5 for 6.5%). Leave unknown rates blank. For minimum or maximum duties, use only a verified effective rate.",
             "缺失、复合或冲突税率请在最后一列输入核实后的百分数（6.5 代表 6.5%）。未知请留空。"
             "有最低或最高税额限制时，仅填写已核实的实际税率。"
         ))
@@ -1773,24 +1786,23 @@ def duty_panel(items):
                 Decimal("0.01"), rounding=ROUND_HALF_UP)
             total += duty
         rows.append({
-            a:n, desc:x["Description"], tr("Description CN", "中文品名"):x["Chinese"],
-            "HS Code":x["HS"], tr("Pièces", "件数"):qty,
-            tr("Valeur unitaire", "申报单价"):float(unit),
-            tr("Base de calcul", "计税金额"):float(base),
+            a:n, desc:x["Description"], tr("Chinese description", "中文品名"):x["Chinese"],
+            "HS Code":x["HS"], tr("Units", "件数"):qty,
+            tr("Unit value", "申报单价"):float(unit),
+            tr("Calculation base", "计税金额"):float(base),
             rate_col:float(rate) if rate is not None else None,
             amount:float(duty) if duty is not None else None
         })
-    title = (tr("Total partiel", "已计算关税小计") if pending
-             else tr("Total des droits estimés", "预估关税合计"))
+    title = (tr("Partial total", "已计算关税小计") if pending
+             else tr("Total estimated duty", "预估关税合计"))
     formatted = f"{total:,.2f}"
-    if st.session_state.language == "FR":
-        formatted = formatted.replace(",", " ").replace(".", ",")
+
     c1, c2, c3 = st.columns(3)
     c1.metric(title, formatted)
-    c2.metric(tr("Articles calculés", "已计算商品行数"), len(items)-pending)
-    c3.metric(tr("Taux à compléter", "待填写税率行数"), pending)
+    c2.metric(tr("Items calculated", "已计算商品行数"), len(items)-pending)
+    c3.metric(tr("Missing rates", "待填写税率行数"), pending)
     if pending:
-        st.warning(tr("Le total exclut les lignes sans taux. Un taux de 0 % est comptabilisé.",
+        st.warning(tr("Missing rates are excluded from the total. A 0% rate is included.",
                       "合计不包括税率为空的商品。0% 税率已计入。"))
     table = pd.DataFrame(rows)
     st.dataframe(table, hide_index=True, use_container_width=True,
@@ -1876,7 +1888,7 @@ st.download_button(
 
     tr(
 
-        "📥 Télécharger l'analyse Excel",
+        "📥 Download Excel analysis",
 
         "📥 下载Excel分析结果"
 
@@ -1904,8 +1916,7 @@ st.caption(
 
     tr(
 
-        "Les mesures et droits affichés sont issus des bases "
-        "locales et doivent être vérifiés avant déclaration.",
+        "Rates and measures come from local files. Verify them before filing a declaration.",
 
         "以上税率及监管措施来自本地数据库，正式申报前请核实。"
 
@@ -1921,7 +1932,7 @@ with right:
 
         tr(
 
-            "Suivant → Vérification HS",
+            "Next → HS review",
 
             "下一步 → 海关编码审核"
 
