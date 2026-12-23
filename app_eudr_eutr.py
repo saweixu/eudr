@@ -18,7 +18,7 @@ from step4_export import render_step4
 # ============================================================
 
 st.set_page_config(
-    page_title="Customs Invoice Manager — SaW-X",
+    page_title="发票制作系统 | Invoice Creation System — SaW-X",
     page_icon="📦",
     layout="wide"
 )
@@ -34,8 +34,92 @@ TARIC_FILE = ROOT / "TARIC_2026_Chine_EUDR_EUTR_CBAM.xlsx"
 # LANGUE
 # ============================================================
 
+# Accueil SaW-X — ne pas charger les bases avant l'ouverture de l'outil
+def open_invoices():
+    st.session_state.show_home = False
+
+
+def open_home():
+    st.session_state.show_home = True
+
+
+def change_home_language():
+    st.session_state.home_lang = (
+        "EN" if st.session_state.get("home_lang", "CN") == "CN" else "CN"
+    )
+
+
+def render_home():
+    cn = st.session_state.get("home_lang", "CN") == "CN"
+    st.markdown("""
+    <style>
+    .block-container, [data-testid="stMainBlockContainer"] {
+        max-width: 1190px; padding-top: 5rem !important;
+    }
+    .saw-brand {font-size:21px; font-weight:800; letter-spacing:1px;
+        padding-top:5px;}
+    .saw-brand span {color:#139b91;}
+    .saw-heading {text-align:center; margin:clamp(38px,9vh,112px) 0 42px;}
+    .saw-heading h1 {font-size:clamp(30px,4vw,48px); line-height:1.3;
+        padding:0; font-weight:750; letter-spacing:.03em;}
+    .saw-heading p {opacity:.72; margin:12px 0 0; font-size:16px;}
+    .st-key-saw_create button, .st-key-saw_exporter button,
+    .st-key-saw_importer button {
+        min-height:235px; border-radius:22px; padding:24px 12px;
+        border:1px solid #d5e0ec; background:#f3f6fa; color:#30435c;
+        opacity:1 !important; box-shadow:0 6px 20px #132f5009;
+    }
+    .st-key-saw_create button {
+        color:white; background:linear-gradient(135deg,#123759,#086b72);
+        border-color:transparent; transition:transform .18s,box-shadow .18s;
+    }
+    .st-key-saw_create button:hover {
+        color:white; transform:translateY(-3px); box-shadow:0 12px 26px #12586233;
+    }
+    .st-key-saw_create button p, .st-key-saw_exporter button p,
+    .st-key-saw_importer button p {font-size:15px; line-height:1.65; color:inherit;}
+    .st-key-saw_create strong, .st-key-saw_exporter strong,
+    .st-key-saw_importer strong {font-size:clamp(19px,1.8vw,25px);}
+    .st-key-saw_create button span[data-testid="stIconMaterial"],
+    .st-key-saw_exporter button span[data-testid="stIconMaterial"],
+    .st-key-saw_importer button span[data-testid="stIconMaterial"] {font-size:38px;}
+    @media(max-width: 700px) {
+        .saw-heading {margin:24px 0;}
+        .st-key-saw_create button, .st-key-saw_exporter button,
+        .st-key-saw_importer button {min-height:145px; padding:14px;}
+    }
+    </style>
+    """, unsafe_allow_html=True)
+    brand, lang = st.columns([4, 1])
+    brand.markdown('<div class="saw-brand">SaW<span>-X</span></div>', unsafe_allow_html=True)
+    lang.button("English" if cn else "中文", key="saw_lang",
+                on_click=change_home_language, use_container_width=True)
+    title = "发票制作系统" if cn else "Invoice Creation System"
+    subtitle = "请选择要办理的业务" if cn else "Choose a task to get started"
+    st.markdown(f'<div class="saw-heading"><h1>{title}</h1><p>{subtitle}</p></div>',
+                unsafe_allow_html=True)
+    cards = [
+        ("saw_create", "description", "制作发票", "Create Invoices"),
+        ("saw_exporter", "outbox", "出口商登记", "Exporter Registration"),
+        ("saw_importer", "move_to_inbox", "进口商登记", "Importer Registration"),
+    ]
+    for col, (key, icon, zh, en) in zip(st.columns(3, gap="medium"), cards):
+        active = key == "saw_create"
+        note = ("进入系统 →" if cn else "Open →") if active else (
+            "即将开放" if cn else "Coming soon"
+        )
+        label = f":material/{icon}:  \n**{zh if cn else en}**  \n{note}"
+        col.button(label, key=key, disabled=not active, use_container_width=True,
+                   on_click=open_invoices if active else None)
+
+
+if st.session_state.get("show_home", True):
+    render_home()
+    st.stop()
+
+
 if "language" not in st.session_state:
-    st.session_state.language = "FR"
+    st.session_state.language = "CN"
 
 if "step" not in st.session_state:
     st.session_state.step = 1
@@ -921,6 +1005,9 @@ with title_col:
 
 with lang_col:
 
+    st.button(tr("Accueil", "首页"), icon=":material/home:",
+              on_click=open_home, key="saw_back", use_container_width=True)
+
     st.button(
         "🇨🇳 中文"
         if st.session_state.language == "FR"
@@ -1172,7 +1259,10 @@ if st.button(
 
     language = st.session_state.language
 
+    home_lang = st.session_state.get("home_lang", "CN")
     st.session_state.clear()
+    st.session_state.home_lang = home_lang
+    st.session_state.show_home = False
 
     st.session_state.language = language
 
