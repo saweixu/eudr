@@ -632,7 +632,6 @@ def render_step2(
 
         st.session_state.step2_revision = 0
 
-        st.session_state.step2_reasons = {}
 
     corrected = st.session_state.corrected_articles
 
@@ -1422,48 +1421,6 @@ def render_step2(
             show_customs(preview, original, manual_rates)
 
         # ----------------------------------------------------
-        # JUSTIFICATION DES CORRECTIONS
-        # ----------------------------------------------------
-
-        changes_sensitive = (
-
-            new_hs != original["HS"]
-
-            or new_price != original["UnitPrice"]
-
-        )
-
-        reason = st.session_state.step2_reasons.get(
-            selected, ""
-        )
-
-        if changes_sensitive:
-
-            reason = st.text_input(
-
-                tr(
-
-                    "Reason for changing the HS code or value",
-
-                    "修改海关编码或申报价值的依据"
-
-                ),
-
-                value=reason,
-
-                placeholder=tr(
-
-                    "Example — supplier invoice, technical data sheet",
-
-                    "例如：供应商发票、产品技术资料..."
-
-                ),
-
-                key=prefix + "_reason"
-
-            )
-
-        # ----------------------------------------------------
         # BOUTONS
         # ----------------------------------------------------
 
@@ -1517,9 +1474,7 @@ def render_step2(
 
             corrected[selected] = original.copy()
 
-            st.session_state.step2_reasons.pop(
-                selected, None
-            )
+
 
             st.session_state.step2_revision += 1
 
@@ -1574,9 +1529,7 @@ def render_step2(
 
                 corrected[selected] = preview.copy()
 
-                st.session_state.step2_reasons[selected] = (
-                    reason if changes_sensitive else ""
-                )
+
 
                 st.session_state.corrected_articles = (
                     corrected
@@ -1679,8 +1632,7 @@ def render_step2(
                 tr("Updated value", "新货值"):
                     float(b["Value"]),
 
-                tr("Reason", "修改依据"):
-                    st.session_state.step2_reasons.get(i, "")
+
 
             })
 
