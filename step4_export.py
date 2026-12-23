@@ -28,11 +28,11 @@ TEMPLATE_FILE = ROOT / "Template_Invoice.xlsx"
 # LANGUE
 # ============================================================
 
-def tr(fr, cn):
+def tr(en, cn):
 
     return (
-        fr
-        if st.session_state.get("language", "FR") == "FR"
+        en
+        if st.session_state.get("language", "CN") == "EN"
         else cn
     )
 
@@ -388,7 +388,7 @@ def find_sheet(wb, name):
 
         tr(
 
-            f"Feuille {name} introuvable.",
+            f"Sheet {name} not found.",
 
             f"找不到工作表 {name}。"
 
@@ -435,7 +435,7 @@ def find_article_header(ws):
 
         tr(
 
-            f"En-tête des articles introuvable dans {ws.title}.",
+            f"Item header not found in {ws.title}.",
 
             f"无法识别 {ws.title} 商品标题行。"
 
@@ -651,7 +651,7 @@ def fill_invoice_header(
                for c in range(7, 13))
     ), None)
     if not anchor or anchor < 3:
-        raise ValueError(tr("En-tête INVOICE non reconnu.", "无法识别发票表头。"))
+        raise ValueError(tr("Unrecognized INVOICE header.", "无法识别发票表头。"))
 
     write_cell(ws, anchor - 2, 1, exporter["name"])
     title = {"1": "COMMERCIAL INVOICE", "6": "PROFORMA INVOICE"}[partner["calculation_method"]]
@@ -797,7 +797,7 @@ def fill_packing_header(
         {"invoice", "invoiceno", "invoicenumber"}
     ), None)
     if not ref or ref[0] < 3:
-        raise ValueError(tr("En-tête PACKING LIST non reconnu.", "无法识别装箱单表头。"))
+        raise ValueError(tr("Unrecognized PACKING LIST header.", "无法识别装箱单表头。"))
     row, col = ref
     title_row = next((
         r for r in range(2, row)
@@ -1125,8 +1125,7 @@ def fill_packing_articles(
 
                 tr(
 
-                    "Les articles du carton mixte "
-                    "ne sont pas consécutifs.",
+                    "Mixed carton rows must be consecutive.",
 
                     "混装商品行不连续。"
 
@@ -1405,7 +1404,7 @@ def generate_excel(
 
     ):
 
-        raise ValueError("Invoice quantity error")
+        raise ValueError(tr("Invoice quantity error", "发票件数有误"))
 
     if (
 
@@ -1415,7 +1414,7 @@ def generate_excel(
 
     ):
 
-        raise ValueError("Packing cartons error")
+        raise ValueError(tr("Packing cartons error", "装箱单箱数有误"))
 
     if (
 
@@ -1425,7 +1424,7 @@ def generate_excel(
 
     ):
 
-        raise ValueError("Packing quantity error")
+        raise ValueError(tr("Packing quantity error", "装箱单件数有误"))
 
     # Vérifier la référence dans les deux feuilles
 
@@ -1447,8 +1446,7 @@ def generate_excel(
 
                 tr(
 
-                    f"Numéro de facture absent de {sheet.title}. "
-                    "Vérifier le modèle Excel.",
+                    f"Invoice number missing from {sheet.title}. Check the Excel template.",
 
                     f"{sheet.title} 缺少发票编号，请检查模板。"
 
@@ -1574,7 +1572,7 @@ def render_step4():
 
         tr(
 
-            "📥 Exportation des factures",
+            "📥 Export invoices",
 
             "📥 发票导出"
 
@@ -1602,7 +1600,7 @@ def render_step4():
 
         tr(
 
-            "← Retour à la répartition",
+            "← Back to invoice split",
 
             "← 返回发票拆分"
 
@@ -1620,7 +1618,7 @@ def render_step4():
 
             tr(
 
-                "Aucune facture disponible.",
+                "No invoice available.",
 
                 "暂无可导出的发票。"
 
@@ -1636,8 +1634,7 @@ def render_step4():
 
             tr(
 
-                "Le fichier Template_Invoice.xlsx "
-                "est absent du dépôt GitHub.",
+                "Template_Invoice.xlsx is missing from the GitHub repository.",
 
                 "GitHub中缺少Template_Invoice.xlsx文件。"
 
@@ -1653,7 +1650,7 @@ def render_step4():
 
             tr(
 
-                "Erreur de correspondance des sociétés.",
+                "Company records do not match the invoice count.",
 
                 "公司信息与发票数量不一致。"
 
@@ -1675,7 +1672,7 @@ def render_step4():
 
             tr(
 
-                "Numéro du conteneur",
+                "Container number",
 
                 "集装箱编号"
 
@@ -1695,7 +1692,7 @@ def render_step4():
 
                 tr(
 
-                    "Saisir un numéro de conteneur valide.",
+                    "Enter a valid container number.",
 
                     "请输入正确的集装箱编号。"
 
@@ -1709,7 +1706,7 @@ def render_step4():
 
         tr(
 
-            f"Conteneur : {container}",
+            f"Container {container}",
 
             f"集装箱编号：{container}"
 
@@ -1745,8 +1742,7 @@ def render_step4():
 
             tr(
 
-                "Les totaux ne correspondent pas "
-                "à la facture corrigée.",
+                "Totals do not match the corrected invoice.",
 
                 "拆分后总数与修改后的发票不一致。"
 
@@ -1762,7 +1758,7 @@ def render_step4():
 
             tr(
 
-                "Une facture est vide.",
+                "An invoice is empty.",
 
                 "存在空发票。"
 
@@ -1782,11 +1778,11 @@ def render_step4():
 
     for index, partner in enumerate(partners):
         if not partner.get("invoice_date"):
-            st.error(tr(f"Facture {index+1} — indique la date à l’étape 3.",
+            st.error(tr(f"Invoice {index+1} — enter the date in step 3.",
                         f"发票 {index+1} 请返回第三步填写日期。"))
             st.stop()
         if partner.get("calculation_method") not in ("1", "6"):
-            st.error(tr(f"Facture {index+1} — choisir la méthode à l’étape 3.",
+            st.error(tr(f"Invoice {index+1} — select the valuation method in step 3.",
                         f"发票 {index+1} 请返回第三步选择估价方法。"))
             st.stop()
 
@@ -1824,8 +1820,7 @@ def render_step4():
 
                     tr(
 
-                        "Un importateur est utilisé "
-                        "dans plusieurs factures.",
+                        "An importer appears on multiple invoices.",
 
                         "多张发票使用了同一个进口商。"
 
@@ -1845,8 +1840,7 @@ def render_step4():
 
             tr(
 
-                "Mode BROUILLON — sociétés manquantes "
-                "pour les factures ",
+                "DRAFT — missing company details for invoices ",
 
                 "草稿模式 — 以下发票缺少公司信息 "
 
@@ -1866,7 +1860,7 @@ def render_step4():
 
     m1.metric(
 
-        tr("Factures", "发票数量"),
+        tr("Invoices", "发票数量"),
 
         len(invoices)
 
@@ -1882,7 +1876,7 @@ def render_step4():
 
     m3.metric(
 
-        tr("Pièces", "总件数"),
+        tr("Units", "总件数"),
 
         int(data["Pieces"])
 
@@ -1900,7 +1894,7 @@ def render_step4():
 
     m5.metric(
 
-        tr("Brut kg", "毛重 kg"),
+        tr("Gross kg", "毛重 kg"),
 
         f'{data["Gross"]:,.2f}'
 
@@ -1920,7 +1914,7 @@ def render_step4():
 
         m6.metric(
 
-            tr("Valeur", "总货值") + " " + currency,
+            tr("Value", "总货值") + " " + currency,
 
             f'{data["Value"]:,.2f}'
 
@@ -1930,7 +1924,7 @@ def render_step4():
 
         m6.metric(
 
-            tr("Devises", "币种"),
+            tr("Currencies", "币种"),
 
             " / ".join(sorted(currencies))
 
@@ -1940,8 +1934,7 @@ def render_step4():
 
             tr(
 
-                "Plusieurs devises sélectionnées. "
-                "Aucune conversion automatique n'est effectuée.",
+                "Multiple currencies selected. No automatic currency conversion.",
 
                 "存在多种货币，系统不会自动换算汇率。"
 
@@ -1959,7 +1952,7 @@ def render_step4():
 
         tr(
 
-            "📊 Récapitulatif des factures",
+            "📊 Invoice summary",
 
             "📊 发票汇总"
 
@@ -1980,14 +1973,14 @@ def render_step4():
         summary.append({
 
             "Invoice No.": invoice_number,
-            tr("Date de facture", "发票日期"): partner["invoice_date"],
-            tr("Méthode de calcul", "估价方法"): partner["calculation_method"],
-            tr("Type de facture", "发票类型"): (
+            tr("Invoice date", "发票日期"): partner["invoice_date"],
+            tr("Valuation method", "估价方法"): partner["calculation_method"],
+            tr("Invoice type", "发票类型"): (
                 "COMMERCIAL INVOICE" if partner["calculation_method"] == "1"
                 else "PROFORMA INVOICE"
             ),
 
-            tr("Exportateur", "出口商"):
+            tr("Exporter", "出口商"):
 
                 company_name(
 
@@ -1995,7 +1988,7 @@ def render_step4():
 
                 ),
 
-            tr("Importateur", "进口商"):
+            tr("Importer", "进口商"):
 
                 company_name(
 
@@ -2003,7 +1996,7 @@ def render_step4():
 
                 ),
 
-            tr("Articles", "商品行数"):
+            tr("Items", "商品行数"):
 
                 len(items),
 
@@ -2011,7 +2004,7 @@ def render_step4():
 
                 int(values["Cartons"]),
 
-            tr("Pièces", "件数"):
+            tr("Units", "件数"):
 
                 int(values["Pieces"]),
 
@@ -2019,19 +2012,19 @@ def render_step4():
 
                 float(values["Net"]),
 
-            tr("Brut kg", "毛重 kg"):
+            tr("Gross kg", "毛重 kg"):
 
                 float(values["Gross"]),
 
-            tr("Valeur", "货值"):
+            tr("Value", "货值"):
 
                 float(values["Value"]),
 
-            tr("Devise", "币种"):
+            tr("Currency", "币种"):
 
                 partner.get("currency", "EUR"),
 
-            tr("Procédure", "递延方式"):
+            tr("Procedure", "递延方式"):
 
                 partner.get("procedure", "4200"),
 
@@ -2039,11 +2032,11 @@ def render_step4():
 
                 partner.get("terms", "CIF"),
 
-            tr("Pays de livraison", "收货国家"):
+            tr("Delivery country", "收货国家"):
 
                 partner.get("delivery_country", "DE"),
 
-            tr("Ville de livraison", "交货城市"):
+            tr("Delivery city", "交货城市"):
 
                 partner.get("delivery_city", "Rotterdam")
 
@@ -2052,7 +2045,7 @@ def render_step4():
     st.dataframe(
 
         pd.DataFrame(summary),
-        column_config={tr("Date de facture", "发票日期"):
+        column_config={tr("Invoice date", "发票日期"):
                        st.column_config.DateColumn(format="DD/MM/YYYY")},
 
         hide_index=True,
@@ -2065,8 +2058,7 @@ def render_step4():
 
         tr(
 
-            "✅ Les totaux de répartition correspondent "
-            "aux données corrigées.",
+            "✅ Allocation totals match the corrected items.",
 
             "✅ 拆分后的总数与修改后的商品数据一致。"
 
@@ -2084,7 +2076,7 @@ def render_step4():
 
         tr(
 
-            "📁 Fichiers Excel",
+            "📁 Excel files",
 
             "📁 Excel文件"
 
@@ -2098,9 +2090,7 @@ def render_step4():
 
             tr(
 
-                "Vérifier les sociétés, les valeurs, "
-                "les marchandises et les paramètres douaniers "
-                "avant utilisation.",
+                "Verify companies, goods, values and customs settings before use.",
 
                 "使用前请核实公司信息、商品、"
                 "申报货值及海关参数。"
@@ -2159,7 +2149,7 @@ def render_step4():
 
             tr(
 
-                "Erreur pendant la génération Excel.",
+                "Could not generate Excel files.",
 
                 "生成Excel文件时发生错误。"
 
@@ -2203,7 +2193,7 @@ def render_step4():
 
         tr(
 
-            f"✅ {len(generated_files)} fichiers générés.",
+            f"✅ Generated {len(generated_files)} files.",
 
             f"✅ 已生成 {len(generated_files)} 个文件。"
 
@@ -2219,7 +2209,7 @@ def render_step4():
 
             tr(
 
-                "📦 Télécharger toutes les factures ZIP",
+                "📦 Download all invoices (ZIP)",
 
                 "📦 下载全部发票ZIP"
 
@@ -2243,7 +2233,7 @@ def render_step4():
 
             tr(
 
-                "📊 Télécharger le récapitulatif",
+                "📊 Download summary",
 
                 "📊 下载汇总表"
 
@@ -2273,7 +2263,7 @@ def render_step4():
 
         tr(
 
-            "📥 Téléchargements individuels",
+            "📥 Individual downloads",
 
             "📥 单独下载"
 
@@ -2299,7 +2289,7 @@ def render_step4():
 
                 tr(
 
-                    "Télécharger",
+                    "Download",
 
                     "下载"
 
@@ -2333,7 +2323,7 @@ def render_step4():
 
         tr(
 
-            "🔄 Traiter une nouvelle facture OG",
+            "🔄 Process another invoice",
 
             "🔄 处理新的原始发票"
 
@@ -2345,7 +2335,7 @@ def render_step4():
 
             tr(
 
-                "J'ai terminé et téléchargé les fichiers.",
+                "I have finished and downloaded the files.",
 
                 "已完成并下载所需文件。"
 
@@ -2357,7 +2347,7 @@ def render_step4():
 
             tr(
 
-                "Nouvelle facture OG",
+                "New original invoice",
 
                 "新建发票"
 
@@ -2373,11 +2363,12 @@ def render_step4():
 
                 "language",
 
-                "FR"
+                "CN"
 
             )
 
             st.session_state.clear()
+            st.session_state.show_home = False
 
             st.session_state.language = language
 
