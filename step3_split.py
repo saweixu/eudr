@@ -17,10 +17,10 @@ IMPORTERS_FILE = ROOT / "Importateurs.xlsx"
 # ============================================================
 
 
-def tr(fr, cn):
+def tr(en, cn):
     return (
-        fr
-        if st.session_state.get("language", "FR") == "FR"
+        en
+        if st.session_state.get("language", "CN") == "EN"
         else cn
     )
 
@@ -130,7 +130,7 @@ def regroup_articles(articles):
     if totals(result) != totals(articles):
         raise ValueError(
             tr(
-                "Erreur de conservation après regroupement.",
+                "Totals changed after grouping.",
                 "合并后总数不一致。"
             )
         )
@@ -165,7 +165,7 @@ def build_groups(articles):
         if group["cartons"] <= 0:
             raise ValueError(
                 tr(
-                    "Groupe sans cartons.",
+                    "Group has no cartons.",
                     "发现没有箱数的商品组。"
                 )
             )
@@ -206,7 +206,7 @@ def proportional_split(value, allocation, precision):
     value = D(value)
     total_cartons = sum(allocation)
     if total_cartons <= 0:
-        raise ValueError("Invalid allocation")
+        raise ValueError(tr("Invalid allocation", "分配无效"))
     precision = max(
         precision,
         -value.as_tuple().exponent
@@ -243,13 +243,13 @@ def generate_invoices(groups, matrix):
         ]
         remaining = group["cartons"] - sum(allocation)
         if remaining < 0:
-            raise ValueError("Too many cartons")
+            raise ValueError(tr("Too many cartons", "分配箱数超出可用数量"))
         if group["locked"]:
             for value in allocation:
                 if value not in (0, group["cartons"]):
                     raise ValueError(
                         tr(
-                            "Un carton mixte ne peut pas être séparé.",
+                            "Mixed cartons must stay together.",
                             "混装箱不可拆分。"
                         )
                     )
@@ -282,7 +282,7 @@ def generate_invoices(groups, matrix):
                 if pieces[invoice_index] <= 0:
                     raise ValueError(
                         tr(
-                            "Quantité de pièces insuffisante.",
+                            "Not enough units.",
                             "商品件数不足。"
                         )
                     )
@@ -436,7 +436,7 @@ def partner_selector(path, label, invoice_index, field):
     if not path.exists():
         st.selectbox(
             label,
-            [tr("Disponible prochainement", "即将开放")],
+            [tr("Coming soon", "即将开放")],
             disabled=True,
             key=f"disabled_{field}_{invoice_index}"
         )
@@ -489,7 +489,7 @@ def partner_selector(path, label, invoice_index, field):
         default = available.index(previous) + 1
     def display(index):
         if index is None:
-            return tr("Choisir...", "请选择...")
+            return tr("Select…", "请选择...")
         record = available[index]
         name = company_name(record)
         if field == "importer":
@@ -519,7 +519,7 @@ def partner_selector(path, label, invoice_index, field):
     if field == "importer" and not available:
         st.warning(
             tr(
-                "Aucun importateur disponible.",
+                "No importers available.",
                 "没有可用的进口商。"
             )
         )
@@ -532,7 +532,7 @@ def browser_day():
             return datetime.now(ZoneInfo(zone)).date()
         except (KeyError, ValueError):
             pass
-    st.error(tr("Fuseau du navigateur indisponible. Vérifie Streamlit et tzdata puis recharge la page.",
+    st.error(tr("Browser time zone unavailable. Check Streamlit and tzdata, then reload.",
                 "无法读取浏览器时区，请检查 Streamlit 和 tzdata 后刷新页面。"))
     st.stop()
 
@@ -544,14 +544,14 @@ def show_partners(invoice_index):
     with c1:
         partner_selector(
             EXPORTERS_FILE,
-            tr("🏭 Exportateur", "🏭 出口商"),
+            tr("🏭 Exporter", "🏭 出口商"),
             invoice_index,
             "exporter"
         )
     with c2:
         partner_selector(
             IMPORTERS_FILE,
-            tr("🏢 Importateur", "🏢 进口商"),
+            tr("🏢 Importer", "🏢 进口商"),
             invoice_index,
             "importer"
         )
@@ -594,7 +594,7 @@ def show_partners(invoice_index):
         )
     with c5:
         partner["terms"] = st.selectbox(
-            tr("🚢 Delivery Terms", "🚢 运输条款"),
+            tr("🚢 Delivery terms", "🚢 运输条款"),
             terms,
             index=terms.index(
                 partner.get("terms", "CIF")
@@ -610,7 +610,7 @@ def show_partners(invoice_index):
     partner["creation_day"] = day
     stamp = f"{st.session_state.split_id}_{invoice_index}_{day.isoformat()}"
     use_day = st.checkbox(
-        tr(f"Invoice Date — Utiliser la date de création ({day:%d/%m/%Y})",
+        tr(f"Invoice date — Use creation date ({day:%d/%m/%Y})",
            f"发票日期 — 使用创建日期（{day:%d/%m/%Y}）"),
         value=partner.get("use_creation_day", True),
         key=f"use_day_{stamp}"
@@ -620,7 +620,7 @@ def show_partners(invoice_index):
         partner["invoice_date"] = day
     else:
         chosen = st.date_input(
-            tr("Date de cette facture", "本张发票日期"),
+            tr("Invoice date", "本张发票日期"),
             value=partner.get("custom_day", day),
             format="DD/MM/YYYY",
             key=f"custom_day_{stamp}"
@@ -633,10 +633,10 @@ def show_partners(invoice_index):
     if current not in methods:
         current = "1" if automatic else None
     partner["calculation_method"] = st.selectbox(
-        tr("Méthode de calcul", "估价方法"),
+        tr("Valuation method", "估价方法"),
         methods,
         index=methods.index(current) if current else None,
-        placeholder=tr("Choisir 1 ou 6", "请选择 1 或 6"),
+        placeholder=tr("Select 1 or 6", "请选择 1 或 6"),
         format_func=lambda m: (
             tr("1 — Commercial Invoice", "1 — 商业发票")
             if m == "1" else tr("6 — Proforma Invoice", "6 — 形式发票")
@@ -644,10 +644,10 @@ def show_partners(invoice_index):
         key=f"calc_{st.session_state.split_id}_{invoice_index}"
     )
     if partner["calculation_method"] == "1":
-        st.caption(tr("Les liens de vente seront retirés de cette facture.",
+        st.caption(tr("Sales links will be removed from this invoice.",
                       "此发票将移除销售链接。"))
     elif partner["calculation_method"] == "6":
-        st.caption(tr("Les liens de vente d’origine seront conservés.",
+        st.caption(tr("Original sales links will be kept.",
                       "保留原始销售链接。"))
     # Livraison par facture, modifiable dans les deux modes
     countries = ["DE", "FR", "IT", "ES"]
@@ -656,14 +656,14 @@ def show_partners(invoice_index):
     suffix = f"{st.session_state.split_id}_{invoice_index}"
     with c6:
         partner["delivery_country"] = st.selectbox(
-            tr("Pays de livraison", "收货国家"),
+            tr("Delivery country", "收货国家"),
             countries,
             index=countries.index(country) if country in countries else 0,
             key=f"delivery_country_{suffix}"
         )
     with c7:
         partner["delivery_city"] = st.text_input(
-            tr("Ville de livraison", "交货城市"),
+            tr("Delivery city", "交货城市"),
             value=partner.get("delivery_city", "Rotterdam"),
             key=f"delivery_city_{suffix}"
         ).strip()
@@ -677,10 +677,10 @@ def show_totals(items):
     columns = st.columns(5)
     labels = [
         tr("Cartons", "箱数"),
-        tr("Pièces", "件数"),
+        tr("Units", "件数"),
         tr("Net kg", "净重 kg"),
-        tr("Brut kg", "毛重 kg"),
-        tr("Valeur", "货值")
+        tr("Gross kg", "毛重 kg"),
+        tr("Value", "货值")
     ]
     for i, key in enumerate(FIELDS):
         value = data[key]
@@ -698,7 +698,7 @@ def show_articles(items):
     if not items:
         st.info(
             tr(
-                "Aucun article sélectionné.",
+                "No items selected.",
                 "尚未选择商品。"
             )
         )
@@ -706,29 +706,29 @@ def show_articles(items):
     rows = []
     for item in items:
         rows.append({
-            tr("Article", "序号"):
+            tr("Item", "序号"):
                 item["Article"],
-            tr("Description EN", "英文品名"):
+            tr("English description", "英文品名"):
                 item["Description"],
-            tr("Description CN", "中文品名"):
+            tr("Chinese description", "中文品名"):
                 item["Chinese"],
             "HS Code":
                 item["HS"],
-            tr("Matière", "材质"):
+            tr("Material", "材质"):
                 item["Material"],
             tr("Mark", "箱唛"):
                 item["Mark"],
             tr("Cartons", "箱数"):
                 item["Cartons"],
-            tr("Pièces", "件数"):
+            tr("Units", "件数"):
                 item["Pieces"],
             tr("Net kg", "净重 kg"):
                 float(item["Net"]),
-            tr("Brut kg", "毛重 kg"):
+            tr("Gross kg", "毛重 kg"):
                 float(item["Gross"]),
-            tr("Valeur", "货值"):
+            tr("Value", "货值"):
                 float(item["Value"]),
-            tr("Mixte", "混装"):
+            tr("Mixed", "混装"):
                 "🔒" if item["MixedCarton"] else ""
         })
     st.dataframe(
@@ -749,7 +749,7 @@ def remaining_groups(groups, matrix, first_auto):
         used = sum(row[g["id"]] for row in matrix[:first_auto])
         left = g["cartons"] - used
         if left < 0 or (g["locked"] and left not in (0, g["cartons"])):
-            raise ValueError(tr("Répartition manuelle invalide.", "手动分配无效。"))
+            raise ValueError(tr("Invalid manual split.", "手动分配无效。"))
         remaining.append(dict(g, cartons=left))
         capacity += int(left > 0) if g["locked"] else left
     return remaining, capacity
@@ -761,14 +761,14 @@ def allocate_balance(groups, first_auto):
     count = len(matrix) - first_auto
     remaining, capacity = remaining_groups(groups, matrix, first_auto)
     if capacity < count or any(sum(row) == 0 for row in matrix[:first_auto]):
-        st.error(tr("Vérifie les factures manuelles et le solde disponible.",
+        st.error(tr("Check the manual invoices and remaining cartons.",
                     "请检查手动发票和剩余箱数。"))
         st.stop()
     tail = automatic_split(remaining, count)
     if any(not sum(row) for row in tail) or any(
         sum(row[g["id"]] for row in tail) != g["cartons"] for g in remaining
     ):
-        st.error(tr("Répartition incomplète.", "分配未完成。"))
+        st.error(tr("Incomplete split.", "分配未完成。"))
         st.stop()
     matrix[first_auto:] = tail
     state.semi_ready = True
@@ -781,7 +781,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
     position = st.session_state.split_position
     st.subheader(
         tr(
-            f"📄 Facture {position+1} / {invoice_count}",
+            f"📄 Invoice {position+1} / {invoice_count}",
             f"📄 发票 {position+1} / {invoice_count}"
         )
     )
@@ -803,7 +803,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
     if not first_auto and position == invoice_count - 1:
         if st.button(
             tr(
-                "📦 Attribuer tout le solde",
+                "📦 Allocate all remaining cartons",
                 "📦 分配全部剩余商品"
             ),
             use_container_width=True
@@ -812,9 +812,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
             refresh_editor()
     st.caption(
         tr(
-            "Saisis le nombre de cartons souhaité. "
-            "Pour un groupe verrouillé, sélectionner "
-            "tous les cartons ou aucun.",
+            "Enter the carton count. For a locked group, select all cartons or none.",
             "请输入需要分配的箱数。"
             "锁定的混装商品必须全部选择或不选择。"
         )
@@ -858,7 +856,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
             ],
             column_config={
                 "ID": st.column_config.NumberColumn(
-                    tr("N°", "序号")
+                    tr("No.", "序号")
                 ),
                 "Description": st.column_config.TextColumn(
                     tr("Description", "商品名称"),
@@ -868,10 +866,10 @@ def manual_mode(groups, invoice_count, first_auto=0):
                     tr("Mark", "箱唛")
                 ),
                 "Available": st.column_config.NumberColumn(
-                    tr("Disponible", "可用箱数")
+                    tr("Available", "可用箱数")
                 ),
                 "Selected": st.column_config.NumberColumn(
-                    tr("Cartons choisis", "分配箱数"),
+                    tr("Selected cartons", "分配箱数"),
                     min_value=0,
                     step=1,
                     required=True,
@@ -895,7 +893,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
             ):
                 errors.append(
                     tr(
-                        f"Article {gid+1} : quantité incorrecte.",
+                        f"Item {gid+1} — invalid quantity.",
                         f"商品 {gid+1}：箱数错误。"
                     )
                 )
@@ -904,8 +902,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
             if value > available[gid]:
                 errors.append(
                     tr(
-                        f"Article {gid+1} : "
-                        f"maximum {available[gid]} cartons.",
+                        f"Item {gid+1} — maximum {available[gid]} cartons.",
                         f"商品 {gid+1}："
                         f"最多可分配 {available[gid]} 箱。"
                     )
@@ -919,7 +916,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
             ):
                 errors.append(
                     tr(
-                        f"Article {gid+1} : groupe indivisible.",
+                        f"Item {gid+1} — this group cannot be split.",
                         f"商品 {gid+1}：混装箱不可拆分。"
                     )
                 )
@@ -933,21 +930,21 @@ def manual_mode(groups, invoice_count, first_auto=0):
     else:
         st.info(
             tr(
-                "Aucun carton disponible pour cette facture.",
+                "No cartons available for this invoice.",
                 "当前发票没有可用箱数。"
             )
         )
     invoices = generate_invoices(groups, matrix)
     st.subheader(
         tr(
-            "📊 Facture en cours",
+            "📊 Current invoice",
             "📊 当前发票汇总"
         )
     )
     show_totals(invoices[position])
     with st.expander(
         tr(
-            "Voir les articles sélectionnés",
+            "View selected items",
             "查看已选商品"
         )
     ):
@@ -955,7 +952,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
     nav1, nav2, nav3 = st.columns(3)
     if nav1.button(
         tr(
-            "← Facture précédente",
+            "← Previous invoice",
             "← 上一张发票"
         ),
         disabled=position == 0,
@@ -965,7 +962,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
         refresh_editor()
     if nav2.button(
         tr(
-            "Vider cette facture",
+            "Clear this invoice",
             "清空当前发票"
         ),
         use_container_width=True
@@ -974,7 +971,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
         refresh_editor()
     if nav3.button(
         tr(
-            "Valider et suivante →",
+            "Confirm and continue →",
             "确认并进入下一张 →"
         ),
         disabled=position == (first_auto or invoice_count) - 1,
@@ -984,7 +981,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
         if sum(matrix[position]) <= 0:
             st.warning(
                 tr(
-                    "Sélectionner au moins un carton.",
+                    "Select at least one carton.",
                     "请至少选择一箱。"
                 )
             )
@@ -995,18 +992,18 @@ def manual_mode(groups, invoice_count, first_auto=0):
         balance, capacity = remaining_groups(groups, matrix, first_auto)
         count = invoice_count - first_auto
         left = sum(g["cartons"] for g in balance)
-        st.info(tr(f"Solde pour {count} factures automatiques : {left} cartons · moyenne {left/count:.2f}",
+        st.info(tr(f"{left} cartons left for {count} automatic invoices · average {left/count:.2f}",
                    f"剩余 {left} 箱，自动分配至 {count} 张发票，平均 {left/count:.2f} 箱。"))
         if capacity < count:
-            st.warning(tr(f"Le solde permet seulement {capacity} factures non vides. Libère des cartons.",
+            st.warning(tr(f"Only {capacity} more invoices can be filled. Release some cartons.",
                           f"剩余商品最多可分配至 {capacity} 张非空发票，请减少手动分配的箱数。"))
         if position == first_auto - 1:
             missing = [str(i+1) for i in range(first_auto)
                        if not sum(matrix[i]) or not st.session_state.split_partners[i].get("calculation_method")]
             if missing:
-                st.warning(tr("Vérifie les cartons et la méthode des factures ",
+                st.warning(tr("Check cartons and valuation methods for invoices ",
                               "请检查以下发票的箱数和估价方法：") + ", ".join(missing))
-            if st.button(tr(f"Valider et répartir le solde sur {count} factures →",
+            if st.button(tr(f"Confirm and split the balance across {count} invoices →",
                             f"确认并自动分配至剩余 {count} 张发票 →"),
                          disabled=bool(missing) or capacity < count, type="primary"):
                 allocate_balance(groups, first_auto)
@@ -1018,9 +1015,9 @@ def manual_mode(groups, invoice_count, first_auto=0):
 
 def automatic_mode(groups, invoice_count, first_auto=0):
     if first_auto:
-        st.success(tr(f"Factures 1 à {first_auto} conservées. Seules les factures {first_auto+1} à {invoice_count} seront recalculées.",
+        st.success(tr(f"Invoices 1 to {first_auto} are locked. Only invoices {first_auto+1} to {invoice_count} will be recalculated.",
                       f"保留前 {first_auto} 张手动发票，仅重新分配第 {first_auto+1} 至 {invoice_count} 张发票。"))
-        if st.button(tr("Modifier la partie manuelle et libérer les cartons automatiques",
+        if st.button(tr("Edit manual invoices and release automatically allocated cartons",
                         "返回手动分配并释放自动分配的箱数")):
             state = st.session_state
             state.split_matrix[first_auto:] = [[0] * len(groups) for _ in range(invoice_count-first_auto)]
@@ -1030,7 +1027,7 @@ def automatic_mode(groups, invoice_count, first_auto=0):
             st.rerun()
     if st.button(
         tr(
-            "🔄 Nouvelle répartition aléatoire",
+            "🔄 Shuffle allocations",
             "🔄 重新随机分配"
         ),
         use_container_width=True
@@ -1046,12 +1043,12 @@ def automatic_mode(groups, invoice_count, first_auto=0):
     matrix = st.session_state.split_matrix
     selected = st.selectbox(
         tr(
-            "Consulter une facture",
+            "View invoice",
             "查看发票"
         ),
         range(first_auto, invoice_count),
         format_func=lambda i: tr(
-            f"Facture {i+1}",
+            f"Invoice {i+1}",
             f"发票 {i+1}"
         ),
         key=f"auto_invoice_{st.session_state.split_id}"
@@ -1070,24 +1067,24 @@ def show_summary(invoices):
     for i, items in enumerate(invoices):
         values = totals(items)
         rows.append({
-            tr("Facture", "发票"):
+            tr("Invoice", "发票"):
                 f"INV {i+1:02d}",
-            tr("Date de facture", "发票日期"):
+            tr("Invoice date", "发票日期"):
                 st.session_state.split_partners[i]["invoice_date"].strftime("%d/%m/%Y")
                 if st.session_state.split_partners[i].get("invoice_date") else "—",
-            tr("Méthode de calcul", "估价方法"):
+            tr("Valuation method", "估价方法"):
                 st.session_state.split_partners[i].get("calculation_method") or "—",
-            tr("Articles", "商品行数"):
+            tr("Items", "商品行数"):
                 len(items),
             tr("Cartons", "箱数"):
                 int(values["Cartons"]),
-            tr("Pièces", "件数"):
+            tr("Units", "件数"):
                 int(values["Pieces"]),
             tr("Net kg", "净重 kg"):
                 float(values["Net"]),
-            tr("Brut kg", "毛重 kg"):
+            tr("Gross kg", "毛重 kg"):
                 float(values["Gross"]),
-            tr("Valeur", "货值"):
+            tr("Value", "货值"):
                 float(values["Value"])
         })
     st.dataframe(
@@ -1103,18 +1100,18 @@ def show_summary(invoices):
 def render_step3():
     st.header(
         tr(
-            "📦 Répartition des factures",
+            "📦 Split invoices",
             "📦 发票拆分"
         )
     )
     if not st.session_state.get("corrected_articles"):
         st.warning(
             tr(
-                "Terminer l'étape 2.",
+                "Complete step 2 first.",
                 "请先完成第二步。"
             )
         )
-        if st.button(tr("← Précédent", "← 上一步")):
+        if st.button(tr("← Back", "← 上一步")):
             st.session_state.step = 2
             st.rerun()
         st.stop()
@@ -1133,16 +1130,14 @@ def render_step3():
     if max_invoices < 1:
         st.error(
             tr(
-                "Aucun carton disponible.",
+                "No cartons available.",
                 "没有可分配的箱数。"
             )
         )
         st.stop()
     st.caption(
         tr(
-            f"{len(source)} articles après correction • "
-            f"{len(articles)} avant répartition • "
-            f"{sum(g['mixed'] for g in groups)} groupes mixtes",
+            f"{len(source)} items after edits • {len(articles)} before splitting • {sum(g['mixed'] for g in groups)} mixed groups",
             f"修改后 {len(source)} 行商品 • "
             f"分配前 {len(articles)} 行商品 • "
             f"{sum(g['mixed'] for g in groups)} 组混装箱"
@@ -1154,7 +1149,7 @@ def render_step3():
     with params1:
         invoice_count = int(st.number_input(
             tr(
-                "Nombre de factures à créer",
+                "Number of invoices",
                 "需要生成的发票数量"
             ),
             min_value=1,
@@ -1170,9 +1165,9 @@ def render_step3():
         ))
     with params2:
         modes = ["manual", "auto", "semi"]
-        labels = [tr("Manuel", "手动"), tr("Automatique", "自动"), tr("Semi-auto", "半自动")]
+        labels = [tr("Manual", "手动"), tr("Automatic", "自动"), tr("Semi-automatic", "半自动")]
         mode = st.radio(
-            tr("Mode de création", "拆分方式"), modes,
+            tr("Split mode", "拆分方式"), modes,
             format_func=lambda value: labels[modes.index(value)],
             index=modes.index(st.session_state.get("saved_split_mode", "manual")),
             horizontal=True, key="split_mode"
@@ -1180,27 +1175,26 @@ def render_step3():
     first_auto = 0
     if mode == "semi":
         if invoice_count < 2:
-            st.info(tr("Choisis au moins deux factures.", "请至少选择两张发票。"))
-            if st.button(tr("← Retour étape 2", "← 返回第二步")):
+            st.info(tr("Select at least two invoices.", "请至少选择两张发票。"))
+            if st.button(tr("← Back to step 2", "← 返回第二步")):
                 st.session_state.step = 2
                 st.rerun()
             st.stop()
         first_auto = int(st.number_input(
-            tr("Nombre de premières factures à préparer à la main", "前几张发票手动分配"),
+            tr("Number of invoices to prepare manually first", "前几张发票手动分配"),
             min_value=1, max_value=invoice_count-1,
             value=min(invoice_count-1, st.session_state.get("manual_count", 2)),
             step=1, key=f"semi_count_{invoice_count}"
         ))
         st.session_state.manual_count = first_auto
-        st.caption(tr(f"{first_auto} manuelles + {invoice_count-first_auto} automatiques",
+        st.caption(tr(f"{first_auto} manual + {invoice_count-first_auto} automatic",
                       f"手动 {first_auto} 张 + 自动 {invoice_count-first_auto} 张"))
     st.session_state.saved_invoice_count = invoice_count
     st.session_state.saved_split_mode = mode
     average = total_cartons / invoice_count
     st.info(
         tr(
-            f"Moyenne indicative : "
-            f"{average:.2f} cartons par facture.",
+            f"Target average of {average:.2f} cartons per invoice.",
             f"平均每张发票 {average:.2f} 箱。"
         )
     )
@@ -1229,16 +1223,14 @@ def render_step3():
         if previous_id is not None:
             st.warning(
                 tr(
-                    "Les paramètres ou les articles ont changé. "
-                    "Créer une nouvelle répartition remplacera "
-                    "la répartition précédente.",
+                    "The settings or items have changed. Creating a new split will replace the previous one.",
                     "参数或商品已更改。"
                     "重新创建将替换之前的分配结果。"
                 )
             )
         if st.button(
             tr(
-                "Créer la répartition",
+                "Create split",
                 "开始拆分"
             ),
             type="primary",
@@ -1282,7 +1274,7 @@ def render_step3():
             st.rerun()
         if st.button(
             tr(
-                "← Retour étape 2",
+                "← Back to step 2",
                 "← 返回第二步"
             )
         ):
@@ -1322,7 +1314,7 @@ def render_step3():
     st.divider()
     st.subheader(
         tr(
-            "📊 Récapitulatif général",
+            "📊 Allocation summary",
             "📊 发票汇总"
         )
     )
@@ -1332,11 +1324,11 @@ def render_step3():
         total_cartons
     )
     t2.metric(
-        tr("Répartis", "已分配"),
+        tr("Allocated", "已分配"),
         distributed
     )
     t3.metric(
-        tr("Restants", "剩余箱数"),
+        tr("Remaining", "剩余箱数"),
         remaining
     )
     st.progress(
@@ -1351,7 +1343,7 @@ def render_step3():
         complete = False
         st.warning(
             tr(
-                f"Il reste {remaining} cartons à répartir.",
+                f"{remaining} cartons left to allocate.",
                 f"还有 {remaining} 箱未分配。"
             )
         )
@@ -1364,7 +1356,7 @@ def render_step3():
         complete = False
         st.warning(
             tr(
-                "Factures vides : ",
+                "Empty invoices — ",
                 "空发票："
             )
             + ", ".join(map(str, empty_invoices))
@@ -1386,24 +1378,23 @@ def render_step3():
             complete = False
             st.error(
                 tr(
-                    "Erreur de conservation des totaux.",
+                    "Totals do not match.",
                     "拆分前后总数不一致。"
                 )
             )
     if any(not p.get("invoice_date") for p in st.session_state.split_partners):
         complete = False
-        st.warning(tr("Renseigne la date de chaque facture.", "请填写每张发票的日期。"))
+        st.warning(tr("Enter a date for each invoice.", "请填写每张发票的日期。"))
     pending = [str(i+1) for i, p in enumerate(st.session_state.split_partners)
                if p.get("calculation_method") not in ("1", "6")]
     if pending:
         complete = False
-        st.warning(tr("Méthode à choisir pour les factures ", "请选择以下发票的估价方法 ")
+        st.warning(tr("Select a valuation method for invoices ", "请选择以下发票的估价方法 ")
                    + ", ".join(pending))
     if complete:
         st.success(
             tr(
-                "✅ Tous les articles sont répartis. "
-                "Cartons, pièces, poids et valeur conservés.",
+                "✅ All items allocated. Cartons, units, weights and value match.",
                 "✅ 所有商品已分配，箱数、件数、"
                 "重量和货值核对一致。"
             )
@@ -1415,7 +1406,7 @@ def render_step3():
     left, middle, right = st.columns([1, 2, 1])
     if left.button(
         tr(
-            "← Précédent",
+            "← Back",
             "← 上一步"
         ),
         use_container_width=True
@@ -1424,7 +1415,7 @@ def render_step3():
         st.rerun()
     if right.button(
         tr(
-            "Suivant → Export",
+            "Next → Export",
             "下一步 → 导出"
         ),
         type="primary",
