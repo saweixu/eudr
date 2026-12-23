@@ -12,11 +12,11 @@ from rapidfuzz import fuzz, process
 # LANGUE
 # ============================================================
 
-def tr(fr, cn):
+def tr(en, cn):
 
     return (
-        fr
-        if st.session_state.get("language", "FR") == "FR"
+        en
+        if st.session_state.get("language", "CN") == "EN"
         else cn
     )
 
@@ -168,7 +168,7 @@ def load_suggestions(path, modified_time):
     wb.close()
 
     if headers is None:
-        raise ValueError("All HS headers not found")
+        raise ValueError(tr("All HS headers not found", "未找到 All HS 表头"))
 
     return sorted(records)
 
@@ -390,15 +390,27 @@ def is_risky(article):
 # AFFICHAGE DES INFORMATIONS DOUANIERES
 # ============================================================
 
+def localize_measure(value):
+    text = clean(value)
+    for pattern, en, cn in (
+        ("Selon conditions TARIC", "Subject to TARIC conditions", "按 TARIC 条件确定"),
+        ("à vérifier", "check required", "待核实"),
+        ("dès le", "from", "起始日期："),
+        ("Aucune mesure relevée", "No measure found", "未发现相关措施"),
+    ):
+        text = re.sub(re.escape(pattern), tr(en, cn), text, flags=re.IGNORECASE)
+    return text
+
+
 def show_customs(article):
 
     c1, c2, c3 = st.columns(3)
 
     c1.metric(
 
-        tr("Droit de douane", "进口关税"),
+        tr("Customs duty", "进口关税"),
 
-        article.get("Duty") or "—"
+        localize_measure(article.get("Duty")) or "—"
 
     )
 
@@ -406,19 +418,19 @@ def show_customs(article):
 
     risk_labels = {
 
-        "TRÈS ÉLEVÉ": tr("🔴 Très élevé", "🔴 极高"),
+        "TRÈS ÉLEVÉ": tr("🔴 Very high", "🔴 极高"),
 
-        "ÉLEVÉ": tr("🟠 Élevé", "🟠 高"),
+        "ÉLEVÉ": tr("🟠 High", "🟠 高"),
 
-        "MOYEN": tr("🟡 Moyen", "🟡 中等"),
+        "MOYEN": tr("🟡 Medium", "🟡 中等"),
 
-        "FAIBLE": tr("🟢 Faible", "🟢 低")
+        "FAIBLE": tr("🟢 Low", "🟢 低")
 
     }
 
     c2.metric(
 
-        tr("Niveau de contrôle", "查验等级"),
+        tr("Inspection risk", "查验等级"),
 
         risk_labels.get(normalize(risk), risk or "—")
 
@@ -429,27 +441,27 @@ def show_customs(article):
     if controlled is True:
 
         control = tr(
-            "🟡 Déjà contrôlé",
+            "🟡 Previously inspected",
             "🟡 已查验"
         )
 
     elif controlled is False:
 
         control = tr(
-            "🟢 Jamais contrôlé",
+            "🟢 Never inspected",
             "🟢 从未查验"
         )
 
     else:
 
         control = tr(
-            "⚪ Inconnu",
+            "⚪ Unknown",
             "⚪ 未知"
         )
 
     c3.metric(
 
-        tr("Historique", "查验记录"),
+        tr("Inspection history", "查验记录"),
 
         control
 
@@ -471,23 +483,23 @@ def show_customs(article):
         if value:
 
             label = (
-                tr("Antidumping", "反倾销")
+                tr("Anti-dumping", "反倾销")
                 if field == "Antidumping"
                 else field
             )
 
-            alerts.append(f"{label} : {value}")
+            alerts.append(f"{label} · {localize_measure(value)}")
 
     if not article.get("Valid", True):
 
-        alerts.append("HS CODE NO VALID")
+        alerts.append(tr("Invalid HS code", "无效海关编码"))
 
     if article.get("DutyConflict"):
 
         alerts.append(
 
             tr(
-                "Droits différents entre les deux bases",
+                "Duty rates differ between sources",
                 "两个数据库的关税不一致"
             )
 
@@ -518,7 +530,7 @@ def render_step2(
 
         tr(
 
-            "🔍 Vérification et correction des articles",
+            "🔍 Review and edit items",
 
             "🔍 商品审核与修改"
 
@@ -530,12 +542,12 @@ def render_step2(
 
         st.warning(
             tr(
-                "Aucune facture disponible.",
+                "No invoice available.",
                 "暂无发票。"
             )
         )
 
-        if st.button(tr("← Précédent", "← 上一步")):
+        if st.button(tr("← Back", "← 上一步")):
 
             st.session_state.step = 1
 
@@ -581,7 +593,7 @@ def render_step2(
 
         tr(
 
-            "Chargement des descriptions All HS...",
+            "Loading All HS descriptions…",
 
             "正在加载商品数据库..."
 
@@ -621,7 +633,7 @@ def render_step2(
 
     m1.metric(
 
-        tr("Articles", "商品行数"),
+        tr("Items", "商品行数"),
 
         len(originals)
 
@@ -629,7 +641,7 @@ def render_step2(
 
     m2.metric(
 
-        tr("Articles modifiés", "已修改"),
+        tr("Edited items", "已修改"),
 
         modified_count
 
@@ -637,7 +649,7 @@ def render_step2(
 
     m3.metric(
 
-        tr("Valeur originale", "原始货值"),
+        tr("Original value", "原始货值"),
 
         f"{original_value:,.2f}"
 
@@ -645,7 +657,7 @@ def render_step2(
 
     m4.metric(
 
-        tr("Nouvelle valeur", "修改后货值"),
+        tr("Updated value", "修改后货值"),
 
         f"{current_value:,.2f}",
 
@@ -669,7 +681,7 @@ def render_step2(
 
             tr(
 
-                "Nombre de suggestions",
+                "Number of suggestions",
 
                 "推荐数量"
 
@@ -687,23 +699,23 @@ def render_step2(
 
         filter_options = [
 
-            tr("Tous les articles", "全部商品"),
+            tr("All items", "全部商品"),
 
-            tr("Articles à risque", "风险商品"),
+            tr("Items at risk", "风险商品"),
 
-            tr("Déjà contrôlés", "已查验"),
+            tr("Previously inspected", "已查验"),
 
-            tr("HS invalides", "无效编码"),
+            tr("Invalid HS codes", "无效编码"),
 
-            tr("Articles modifiés", "已修改"),
+            tr("Edited items", "已修改"),
 
-            tr("Articles non modifiés", "未修改")
+            tr("Unedited items", "未修改")
 
         ]
 
         filter_choice = st.selectbox(
 
-            tr("Filtre", "筛选"),
+            tr("Filter", "筛选"),
 
             range(len(filter_options)),
 
@@ -719,7 +731,7 @@ def render_step2(
 
             tr(
 
-                "Rechercher un article",
+                "Find an item",
 
                 "搜索商品"
 
@@ -727,7 +739,7 @@ def render_step2(
 
             placeholder=tr(
 
-                "HS, description, matière...",
+                "HS code, description, material…",
 
                 "编码、品名、材质..."
 
@@ -835,7 +847,7 @@ def render_step2(
             if item.get("Antidumping"):
 
                 alerts.append(
-                    tr("🔴 ANTI DUMPING", "🔴 反倾销")
+                    tr("🔴 ANTI-DUMPING", "🔴 反倾销")
                 )
 
             # Ajouter uniquement les mesures concernées
@@ -848,7 +860,7 @@ def render_step2(
 
         selected = st.selectbox(
 
-            tr("Choisir un article", "选择商品"),
+            tr("Select an item", "选择商品"),
 
             positions,
 
@@ -891,7 +903,7 @@ def render_step2(
 
             tr(
 
-                f"Article {selected+1} — {article['Description']}",
+                f"Item {selected+1} — {article['Description']}",
 
                 f"商品 {selected+1} — {article['Description']}"
 
@@ -907,7 +919,7 @@ def render_step2(
 
             tr(
 
-                "Données originales de la facture OG",
+                "Original invoice details",
 
                 "原始发票商品信息"
 
@@ -917,28 +929,28 @@ def render_step2(
 
         original_table = pd.DataFrame([{
 
-            tr("Description EN", "英文品名"):
+            tr("English description", "英文品名"):
                 original["Description"],
 
-            tr("Description CN", "中文品名"):
+            tr("Chinese description", "中文品名"):
                 original["Chinese"],
 
             "HS Code":
                 original["HS"],
 
-            tr("Matière", "材质"):
+            tr("Material", "材质"):
                 original["Material"],
 
             tr("Cartons", "箱数"):
                 original["Cartons"],
 
-            tr("Pièces", "件数"):
+            tr("Units", "件数"):
                 original["Pieces"],
 
-            tr("Prix unitaire", "单价"):
+            tr("Unit price", "单价"):
                 float(original["UnitPrice"]),
 
-            tr("Valeur totale", "总货值"):
+            tr("Total value", "总货值"):
                 float(original["Value"])
 
         }])
@@ -961,7 +973,7 @@ def render_step2(
 
                 tr(
 
-                    "🔗 Consulter le produit",
+                    "🔗 View product",
 
                     "🔗 查看商品链接"
 
@@ -981,7 +993,7 @@ def render_step2(
 
             tr(
 
-                "💡 Suggestions All HS",
+                "💡 All HS suggestions",
 
                 "💡 商品数据库推荐"
 
@@ -993,7 +1005,7 @@ def render_step2(
 
             tr(
 
-                "Description à rechercher",
+                "Search description",
 
                 "搜索英文品名"
 
@@ -1033,7 +1045,7 @@ def render_step2(
 
                 return tr(
 
-                    "Conserver les données actuelles",
+                    "Keep current details",
 
                     "保留当前商品信息"
 
@@ -1051,7 +1063,7 @@ def render_step2(
 
                 f"{s['Material']}  |  "
 
-                f"Duty {s['Duty'] or '—'}"
+                f"{tr('Duty', '关税')} {localize_measure(s['Duty']) or '—'}"
 
             )
 
@@ -1061,7 +1073,7 @@ def render_step2(
 
                 tr(
 
-                    "Choisir une suggestion",
+                    "Select a suggestion",
 
                     "选择推荐商品"
 
@@ -1083,7 +1095,7 @@ def render_step2(
 
                 tr(
 
-                    "Aucune correspondance suffisamment proche.",
+                    "No close matches found.",
 
                     "未找到足够相似的商品。"
 
@@ -1095,9 +1107,7 @@ def render_step2(
 
             tr(
 
-                "Similarité textuelle uniquement. "
-                "Vérifier la fonction, la matière et les "
-                "caractéristiques réelles du produit.",
+                "Suggestions use text similarity. Verify the actual function, material and product characteristics.",
 
                 "推荐仅基于文字相似度，请核实商品的实际用途、"
                 "材质及产品特征。"
@@ -1114,7 +1124,7 @@ def render_step2(
 
             tr(
 
-                "✏️ Modifier l'article",
+                "✏️ Edit item",
 
                 "✏️ 修改商品信息"
 
@@ -1162,7 +1172,7 @@ def render_step2(
 
             new_description = st.text_input(
 
-                tr("Description anglaise", "英文品名"),
+                tr("English description", "英文品名"),
 
                 value=default_description,
 
@@ -1172,7 +1182,7 @@ def render_step2(
 
             new_material = st.text_input(
 
-                tr("Matière", "材质"),
+                tr("Material", "材质"),
 
                 value=default_material,
 
@@ -1196,7 +1206,7 @@ def render_step2(
 
                 tr(
 
-                    "Unit Custom Value",
+                    "Unit customs value",
 
                     "申报单价"
 
@@ -1235,7 +1245,7 @@ def render_step2(
 
                 tr(
 
-                    "Prix unitaire incorrect.",
+                    "Invalid unit price.",
 
                     "单价格式错误。"
 
@@ -1263,7 +1273,7 @@ def render_step2(
 
         v1.metric(
 
-            tr("Quantité", "数量"),
+            tr("Quantity", "数量"),
 
             article["Pieces"]
 
@@ -1271,7 +1281,7 @@ def render_step2(
 
         v2.metric(
 
-            tr("Valeur originale", "原始货值"),
+            tr("Original value", "原始货值"),
 
             f'{original["Value"]:,.4f}'
 
@@ -1279,7 +1289,7 @@ def render_step2(
 
         v3.metric(
 
-            tr("Nouvelle valeur", "新申报货值"),
+            tr("Updated value", "新申报货值"),
 
             f"{new_value:,.4f}",
 
@@ -1307,7 +1317,7 @@ def render_step2(
 
                 tr(
 
-                    "Informations du nouveau HS",
+                    "New HS code details",
 
                     "新海关编码信息"
 
@@ -1339,7 +1349,7 @@ def render_step2(
 
                 tr(
 
-                    "Motif de correction du HS ou de la valeur",
+                    "Reason for changing the HS code or value",
 
                     "修改海关编码或申报价值的依据"
 
@@ -1349,7 +1359,7 @@ def render_step2(
 
                 placeholder=tr(
 
-                    "Ex. facture fournisseur, fiche technique...",
+                    "Example — supplier invoice, technical data sheet",
 
                     "例如：供应商发票、产品技术资料..."
 
@@ -1369,7 +1379,7 @@ def render_step2(
 
             tr(
 
-                "↩️ Restaurer l'original",
+                "↩️ Restore original",
 
                 "↩️ 恢复原始数据"
 
@@ -1383,7 +1393,7 @@ def render_step2(
 
             tr(
 
-                "💾 Enregistrer",
+                "💾 Save",
 
                 "💾 保存修改"
 
@@ -1397,7 +1407,7 @@ def render_step2(
 
             tr(
 
-                "Enregistrer et suivant →",
+                "Save and next →",
 
                 "保存并查看下一条 →"
 
@@ -1429,7 +1439,7 @@ def render_step2(
 
                     tr(
 
-                        "Description obligatoire.",
+                        "Enter a description.",
 
                         "请输入英文品名。"
 
@@ -1443,7 +1453,7 @@ def render_step2(
 
                     tr(
 
-                        "Le HS doit comporter 10 chiffres.",
+                        "The HS code must have 10 digits.",
 
                         "海关编码必须为10位数字。"
 
@@ -1457,7 +1467,7 @@ def render_step2(
 
                     tr(
 
-                        "Vérifier la valeur unitaire.",
+                        "Check the unit value.",
 
                         "请检查申报单价。"
 
@@ -1517,7 +1527,7 @@ def render_step2(
 
                     tr(
 
-                        "✅ Article enregistré",
+                        "✅ Item saved",
 
                         "✅ 商品已保存"
 
@@ -1533,7 +1543,7 @@ def render_step2(
 
             tr(
 
-                "Aucun article correspondant au filtre.",
+                "No items match this filter.",
 
                 "没有符合筛选条件的商品。"
 
@@ -1551,7 +1561,7 @@ def render_step2(
 
         tr(
 
-            "📋 Récapitulatif des modifications",
+            "📋 Edit summary",
 
             "📋 修改记录"
 
@@ -1572,33 +1582,33 @@ def render_step2(
 
             changes.append({
 
-                tr("Article", "序号"): i + 1,
+                tr("Item", "序号"): i + 1,
 
-                tr("Ancienne description", "原品名"):
+                tr("Original description", "原品名"):
                     a["Description"],
 
-                tr("Nouvelle description", "新品名"):
+                tr("New description", "新品名"):
                     b["Description"],
 
-                tr("Ancien HS", "原编码"):
+                tr("Original HS code", "原编码"):
                     a["HS"],
 
-                tr("Nouveau HS", "新编码"):
+                tr("New HS code", "新编码"):
                     b["HS"],
 
-                tr("Ancienne matière", "原材质"):
+                tr("Original material", "原材质"):
                     a["Material"],
 
-                tr("Nouvelle matière", "新材质"):
+                tr("New material", "新材质"):
                     b["Material"],
 
-                tr("Ancienne valeur", "原货值"):
+                tr("Previous value", "原货值"):
                     float(a["Value"]),
 
-                tr("Nouvelle valeur", "新货值"):
+                tr("Updated value", "新货值"):
                     float(b["Value"]),
 
-                tr("Motif", "修改依据"):
+                tr("Reason", "修改依据"):
                     st.session_state.step2_reasons.get(i, "")
 
             })
@@ -1621,7 +1631,7 @@ def render_step2(
 
                 tr(
 
-                    "Aucune modification enregistrée.",
+                    "No saved changes.",
 
                     "暂无修改记录。"
 
@@ -1637,8 +1647,7 @@ def render_step2(
 
         tr(
 
-            "Enregistrer les modifications avant de changer "
-            "d'article ou d'étape.",
+            "Save changes before switching items or steps.",
 
             "切换商品或进入下一步前，请先保存修改。"
 
@@ -1650,7 +1659,7 @@ def render_step2(
 
     if left.button(
 
-        tr("← Précédent", "← 上一步"),
+        tr("← Back", "← 上一步"),
 
         use_container_width=True
 
@@ -1664,7 +1673,7 @@ def render_step2(
 
         tr(
 
-            "Suivant → Répartition",
+            "Next → Split invoices",
 
             "下一步 → 发票拆分"
 
