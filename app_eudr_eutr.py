@@ -1598,7 +1598,9 @@ def render_excel_view(items, by_item, editable, merge):
         counts[mix_number(x)] += int(x["Cartons"])
     rate_col = tr("Rate (%)", "税率 (%)")
     amount = tr("Estimated duty", "预估关税")
-    idx = df.columns.get_loc(tr("Duty (CN)", "中国进口关税")) + 1
+    reference_col = tr("Duty (CN)", "中国进口关税")
+    idx = df.columns.get_loc(reference_col)
+    references = df.pop(reference_col).tolist()
     for offset, field in enumerate((rate_col, amount)):
         df.insert(idx + offset, field, [by_item[x["Article"]][field] for x in items])
     cols = list(df.columns)
@@ -1637,7 +1639,8 @@ def render_excel_view(items, by_item, editable, merge):
                     v = by_item[n][col]
                     if col == rate_col and n in editable:
                         initial = "" if v is None else f"{v:.4f}".rstrip("0").rstrip(".")
-                        html.append(f'<td><input data-item="{n}" aria-label="{rate_col} {n}" '
+                        hint = html_escape(clean(references[pos]), quote=True)
+                        html.append(f'<td><input title="{hint}" data-item="{n}" aria-label="{rate_col} {n}" '
                                     f'inputmode="decimal" pattern="[0-9]{{1,8}}([.,][0-9]{{1,4}})?" '
                                     f'placeholder="—" value="{initial}"></td>')
                     else:
