@@ -28,6 +28,44 @@ TEMPLATE_FILE = ROOT / "Template_Invoice.xlsx"
 # LANGUE
 # ============================================================
 
+from html import escape as html_escape
+
+
+class DutyCard:
+    colors = {
+        "blue": ("#DCEBFF", "#1956A7"),
+        "violet": ("#EDE2FF", "#6736A6"),
+        "teal": ("#CFF4F3", "#096A72"),
+        "amber": ("#FFE6C1", "#924600"),
+        "green": ("#D4F5DE", "#13663D"),
+    }
+
+    def __init__(self, column, tone):
+        self.slot = column.empty()
+        self.bg, self.ink = self.colors[tone]
+
+    def metric(self, label, value, delta=None, delta_color=None):
+        sign = ""
+        if delta is not None:
+            number = str(delta).strip()
+            arrow = "↓" if number.startswith("-") else "↑"
+            if not number.strip("+-0.,"):
+                arrow = "="
+            sign = arrow + " " + html_escape(number)
+        self.slot.markdown(
+            f'<div style="background:{self.bg} !important;color:{self.ink} !important;'
+            f'border:1px solid {self.ink}40;border-left:4px solid {self.ink};'
+            'border-radius:12px;padding:10px 13px;min-height:98px;'
+            'box-sizing:border-box;overflow-wrap:anywhere;line-height:1.28;">'
+            f'<div style="font-size:14px;font-weight:600;">{html_escape(str(label))}</div>'
+            '<div style="font-size:clamp(18px,1.45vw,25px);font-weight:750;'
+            'font-variant-numeric:tabular-nums;margin:4px 0;">'
+            f'{html_escape(str(value))}</div>'
+            f'<div style="font-size:13px;font-weight:500;">{sign}</div></div>',
+            unsafe_allow_html=True
+        )
+
+
 def tr(en, cn):
 
     return (
@@ -1858,7 +1896,7 @@ def render_step4():
 
     m1, m2, m3 = st.columns(3)
 
-    m1.metric(
+    DutyCard(m1, "violet").metric(
 
         tr("Invoices", "发票数量"),
 
@@ -1866,7 +1904,7 @@ def render_step4():
 
     )
 
-    m2.metric(
+    DutyCard(m2, "blue").metric(
 
         tr("Cartons", "总箱数"),
 
@@ -1874,7 +1912,7 @@ def render_step4():
 
     )
 
-    m3.metric(
+    DutyCard(m3, "violet").metric(
 
         tr("Units", "总件数"),
 
@@ -1884,7 +1922,7 @@ def render_step4():
 
     m4, m5, m6 = st.columns(3)
 
-    m4.metric(
+    DutyCard(m4, "teal").metric(
 
         tr("Net kg", "净重 kg"),
 
@@ -1892,7 +1930,7 @@ def render_step4():
 
     )
 
-    m5.metric(
+    DutyCard(m5, "amber").metric(
 
         tr("Gross kg", "毛重 kg"),
 
@@ -1912,7 +1950,7 @@ def render_step4():
 
         currency = next(iter(currencies))
 
-        m6.metric(
+        DutyCard(m6, "green").metric(
 
             tr("Value", "总货值") + " " + currency,
 
@@ -1922,7 +1960,7 @@ def render_step4():
 
     else:
 
-        m6.metric(
+        DutyCard(m6, "green").metric(
 
             tr("Currencies", "币种"),
 
