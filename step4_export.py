@@ -1384,6 +1384,17 @@ def generate_excel(
 
     )
 
+    if partner["calculation_method"] == "1":
+        # Remove the entire Sales Link column, including template borders.
+        for region in list(invoice.merged_cells.ranges):
+            if region.max_col >= 12:
+                invoice.unmerge_cells(str(region))
+                if region.min_col < 12:
+                    invoice.merge_cells(start_row=region.min_row, end_row=region.max_row,
+                                        start_column=region.min_col, end_column=11)
+        invoice.delete_cols(12)
+        invoice.column_dimensions.pop("L", None)
+
     # En-tête PACKING LIST
 
     copy_header(
