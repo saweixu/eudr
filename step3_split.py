@@ -1161,10 +1161,7 @@ def automatic_mode(groups, invoice_count, first_auto=0):
             "查看发票"
         ),
         range(first_auto, invoice_count),
-        format_func=lambda i: tr(
-            f"Invoice {i+1}",
-            f"发票 {i+1}"
-        ),
+        format_func=invoice_reference,
         key=f"auto_invoice_{st.session_state.split_id}"
     )
     show_partners(selected)
@@ -1218,7 +1215,7 @@ def show_summary(invoices):
         values = totals(items)
         rows.append({
             tr("Invoice", "发票"):
-                f"INV {i+1:02d}",
+                invoice_reference(i),
             tr("Invoice date", "发票日期"):
                 st.session_state.split_partners[i]["invoice_date"].strftime("%d/%m/%Y")
                 if st.session_state.split_partners[i].get("invoice_date") else "—",
@@ -1245,7 +1242,7 @@ def show_summary(invoices):
         use_container_width=True
     )
     if incomplete:
-        refs = ", ".join(f"INV {idx+1:02d}" for idx in sorted(incomplete))
+        refs = ", ".join(invoice_reference(idx) for idx in sorted(incomplete))
         st.warning(tr(
             f"Missing duty rates for {refs}. Complete them in step 2 to see the estimate.",
             f"{refs} 存在缺失税率，请返回第二步补充后查看预估关税。"
@@ -1257,7 +1254,17 @@ def show_summary(invoices):
 # ============================================================
 
 
+def invoice_reference(index):
+    container = st.session_state.get("split_container_number")
+    if not container:
+        container = tr("Container", "集装箱")
+    return f"{container}-{index+1}"
+
+
 def render_step3():
+    from step4_export import extract_container
+    st.session_state.split_container_number = extract_container()
+
     st.header(
         tr(
             "📦 Split invoices",
