@@ -2,7 +2,8 @@ import streamlit as st
 import pandas as pd
 import re
 
-from decimal import Decimal
+import hashlib
+from decimal import Decimal, ROUND_HALF_UP
 from openpyxl import load_workbook
 from openpyxl.styles.colors import COLOR_INDEX
 from rapidfuzz import fuzz, process
@@ -100,7 +101,7 @@ def is_white(cell):
 # ============================================================
 
 @st.cache_data(show_spinner=False)
-def load_suggestions(path, modified_time):
+def load_suggestions(path, modified_time, include_checked):
 
     wb = load_workbook(
         path,
@@ -142,7 +143,7 @@ def load_suggestions(path, modified_time):
 
         hs_cell = row[headers["HS CODE"]]
 
-        if not is_white(hs_cell):
+        if not include_checked and not is_white(hs_cell):
             continue
 
         code = normalize_hs(hs_cell.value)
@@ -178,9 +179,9 @@ def load_suggestions(path, modified_time):
 # ============================================================
 
 @st.cache_data(show_spinner=False)
-def build_index(path, modified_time):
+def build_index(path, modified_time, include_checked):
 
-    records = load_suggestions(path, modified_time)
+    records = load_suggestions(path, modified_time, include_checked)
 
     index = {}
 
@@ -212,7 +213,8 @@ def search_suggestions(
     all_db,
     taric_db,
     lookup_hs,
-    limit
+    limit,
+    include_checked=False
 ):
 
     query = normalize(description)
@@ -246,7 +248,7 @@ def search_suggestions(
             # Ne pas proposer un HS également marqué jaune
             # dans une autre occurrence de All HS.
 
-            if info.get("controlled") is True:
+            if not include_checked and info.get("controlled") is True:
                 continue
 
             if material_query and normalize(mat):
@@ -281,6 +283,7 @@ def search_suggestions(
 
                 "Score": round(score, 1),
 
+                "Controlled": customs.get("Controlled"),
                 "Duty": customs.get("Duty", ""),
 
                 "Risk": customs.get("Risk", ""),
@@ -402,15 +405,59 @@ def localize_measure(value):
     return text
 
 
-def show_customs(article):
+def rate_number(value):
+    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*%", clean(value))
+    return Decimal(m[1].replace(",", ".")) if m else None
 
-    c1, c2, c3 = st.columns(3)
+
+def step1_rates(originals):
+    missing = [x for x in originals if rate_number(x.get("Duty")) is None]
+    signature = repr((st.session_state.invoice_id, st.session_state.selected_sheet,
+                      [(x["OriginalRows"], x["HS"], x["Duty"], x.get("TaricDuty")) for x in missing]))
+    token = hashlib.sha256(signature.encode()).hexdigest()
+    return st.session_state.get("manual_duty_rates", {}).get(token, {})
+
+
+def item_rate(item, original, manual):
+    rate = rate_number(item.get("Duty"))
+    if rate is None and item["HS"] == original["HS"]:
+        value = manual.get(original["Article"])
+        if value is not None:
+            rate = Decimal(str(value))
+    if rate is None and item.get("VerifiedRateHS") == item["HS"]:
+        return item.get("VerifiedRate")
+    return rate
+
+
+def line_duty(item, original, manual):
+    rate = item_rate(item, original, manual)
+    if rate is None:
+        return None
+    base = Decimal(str(item["UnitPrice"])) * int(item["Pieces"])
+    return (base * rate / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def money(value):
+    return "—" if value is None else f"{value:,.2f}"
+
+
+def duty_summary(rows, originals, manual):
+    amounts = [line_duty(x, o, manual) for x, o in zip(rows, originals)]
+    missing = [str(i + 1) for i, v in enumerate(amounts) if v is None]
+    return sum((v for v in amounts if v is not None), Decimal(0)), missing
+
+
+def show_customs(article, original, manual):
+
+    c1, amount_box, c2, c3 = st.columns(4)
+    applied = item_rate(article, original, manual)
+    amount_box.metric(tr("Item duty", "本项关税"), money(line_duty(article, original, manual)))
 
     c1.metric(
 
         tr("Customs duty", "进口关税"),
 
-        localize_measure(article.get("Duty")) or "—"
+        f"{applied:f}%" if applied is not None else (localize_measure(article.get("Duty")) or "—")
 
     )
 
@@ -589,25 +636,13 @@ def render_step2(
 
     corrected = st.session_state.corrected_articles
 
-    with st.spinner(
-
-        tr(
-
-            "Loading All HS descriptions…",
-
-            "正在加载商品数据库..."
-
-        )
-
-    ):
-
-        index = build_index(
-
-            str(all_hs_file),
-
-            all_hs_file.stat().st_mtime_ns
-
-        )
+    manual_rates = step1_rates(originals)
+    preview_rows = list(corrected)
+    dirty = False
+    scope = st.session_state.invoice_id + "_" + st.session_state.selected_sheet
+    settings = st.session_state.setdefault("limits_by_invoice", {}).setdefault(
+        scope, {"enabled": False, "limit": 3000.0, "include": False}
+    )
 
     # --------------------------------------------------------
     # RESUME
@@ -667,6 +702,27 @@ def render_step2(
 
     )
 
+    og_total, og_missing = duty_summary(originals, originals, manual_rates)
+    saved_total, saved_missing = duty_summary(corrected, originals, manual_rates)
+    duty_left, duty_right = st.columns(2)
+    partial = tr(" (partial)", "（部分）")
+    duty_left.metric(tr("Original duty", "原始关税") + (partial if og_missing else ""), money(og_total))
+    total_box = duty_right.empty()
+    settings["enabled"] = st.toggle(
+        tr("Limit estimated duty", "启用关税上限"), value=settings["enabled"], key="cap_on_" + scope)
+    if settings["enabled"]:
+        settings["limit"] = st.number_input(
+            tr("Maximum duty in invoice currency", "关税上限（发票币种）"),
+            min_value=0.0, value=settings["limit"], step=0.01, format="%.2f", key="cap_value_" + scope)
+    limit = Decimal(str(settings["limit"]))
+    status_box = st.empty()
+    st.caption(tr("All items, before VAT and anti-dumping duties. Edits are previewed until saved.",
+                  "按全部商品计算，不含增值税及反倾销税。保存前显示修改预览。"))
+    include_checked = st.checkbox(
+        tr("Include previously inspected HS codes in suggestions", "推荐中包含已查验的海关编码"),
+        value=settings["include"], key="s2_include_" + scope)
+    settings["include"] = include_checked
+    index = build_index(str(all_hs_file), all_hs_file.stat().st_mtime_ns, include_checked)
     st.divider()
 
     # --------------------------------------------------------
@@ -983,7 +1039,7 @@ def render_step2(
 
             )
 
-        show_customs(article)
+        show_customs(article, original, manual_rates)
 
         # ----------------------------------------------------
         # SUGGESTIONS
@@ -1031,7 +1087,7 @@ def render_step2(
 
             lookup_hs,
 
-            suggestion_count
+            suggestion_count, include_checked
 
         )
 
@@ -1052,6 +1108,16 @@ def render_step2(
                 )
 
             s = suggestions[i]
+            tags = []
+            if s.get("EUDR"):
+                tags.append("🌳 EUDR")
+            if s.get("Antidumping"):
+                tags.append(tr("🔴 Anti-dumping", "🔴 反倾销"))
+            if s.get("CBAM"):
+                tags.append("🏭 CBAM")
+            if s.get("Controlled") is True:
+                tags.append(tr("🟡 Previously inspected", "🟡 已查验"))
+            suffix = "".join(" | " + text for text in tags)
 
             return (
 
@@ -1063,7 +1129,7 @@ def render_step2(
 
                 f"{s['Material']}  |  "
 
-                f"{tr('Duty', '关税')} {localize_measure(s['Duty']) or '—'}"
+                f"{tr('Duty', '关税')} {localize_measure(s['Duty']) or '—'}{suffix}"
 
             )
 
@@ -1083,7 +1149,7 @@ def render_step2(
 
                 format_func=format_suggestion,
 
-                key=prefix + "_suggestion_" + query
+                key=prefix + f"_suggestion_{include_checked}_{suggestion_count}_" + query
 
             )
 
@@ -1158,7 +1224,7 @@ def render_step2(
 
         edit_key = (
 
-            prefix + "_edit_"
+            prefix + f"_edit_{include_checked}_{suggestion_count}_"
 
             + str(selected_suggestion)
 
@@ -1311,6 +1377,34 @@ def render_step2(
 
         )
 
+        preview = article.copy()
+        preview.update(new_customs)
+        preview.update(HS=new_hs, UnitPrice=new_price, Value=new_value,
+                       Description=clean(new_description), Material=clean(new_material))
+        if new_hs != article["HS"]:
+            preview.pop("VerifiedRate", None)
+            preview.pop("VerifiedRateHS", None)
+        if (rate_number(preview.get("Duty")) is None
+                and not (new_hs == original["HS"] and original["Article"] in manual_rates)
+                and re.fullmatch(r"\d{10}", new_hs)):
+            prior_rate = preview.get("VerifiedRate")
+            verified = st.number_input(
+                tr("Verified effective rate (%) — leave blank if unknown", "已核实的实际税率 (%)，未知请留空"),
+                value=float(prior_rate) if prior_rate is not None else None,
+                min_value=0.0, step=0.0001, format="%.4f", key=prefix + "_verified_" + new_hs)
+            preview["VerifiedRate"] = Decimal(str(verified)) if verified is not None else None
+            preview["VerifiedRateHS"] = new_hs
+        preview_rows[selected] = preview
+        dirty = (not valid_price or is_modified(article, preview)
+                 or preview.get("VerifiedRate") != article.get("VerifiedRate"))
+        before = line_duty(original, original, manual_rates)
+        after = line_duty(preview, original, manual_rates) if valid_price else None
+        old_box, new_box = st.columns(2)
+        old_box.metric(tr("Original item duty", "原始商品关税"), money(before))
+        new_box.metric(tr("Updated item duty", "修改后商品关税"), money(after),
+                       delta=f"{after-before:+,.2f}" if before is not None and after is not None else None,
+                       delta_color="off")
+
         if new_hs != article["HS"]:
 
             st.caption(
@@ -1325,7 +1419,7 @@ def render_step2(
 
             )
 
-            show_customs(new_customs)
+            show_customs(preview, original, manual_rates)
 
         # ----------------------------------------------------
         # JUSTIFICATION DES CORRECTIONS
@@ -1478,30 +1572,7 @@ def render_step2(
 
             else:
 
-                updated = article.copy()
-
-                updated.update({
-
-                    "Description":
-                        clean(new_description),
-
-                    "HS":
-                        new_hs,
-
-                    "Material":
-                        clean(new_material),
-
-                    "UnitPrice":
-                        new_price,
-
-                    "Value":
-                        new_value
-
-                })
-
-                updated.update(new_customs)
-
-                corrected[selected] = updated
+                corrected[selected] = preview.copy()
 
                 st.session_state.step2_reasons[selected] = (
                     reason if changes_sensitive else ""
@@ -1655,6 +1726,32 @@ def render_step2(
 
     )
 
+    total, missing = duty_summary(preview_rows, originals, manual_rates)
+    title = tr("Updated duty", "修改后关税")
+    if dirty:
+        title += tr(" · Preview", " · 预览")
+    total_box.metric(title + (partial if missing else ""), money(total),
+                     delta=f"{total-og_total:+,.2f}" if not missing and not og_missing else None,
+                     delta_color="off")
+    blocked = False
+    if settings["enabled"]:
+        blocked = bool(missing or saved_missing or total > limit or saved_total > limit or dirty)
+        if missing:
+            status_box.warning(tr("Missing duty rates for items ", "以下商品缺少税率：") + ", ".join(missing))
+        elif total > limit:
+            status_box.error(tr(f"Over the duty limit by {total-limit:,.2f}. Step 3 is locked.",
+                                f"预估关税超出上限 {total-limit:,.2f}，无法进入第三步。"))
+        elif dirty:
+            status_box.warning(tr("Save the current edit before continuing.", "请先保存当前修改。"))
+        elif not blocked:
+            status_box.success(tr(f"Within limit · remaining {limit-total:,.2f}",
+                                  f"未超过上限，剩余额度 {limit-total:,.2f}"))
+        if blocked:
+            st.warning(tr("Step 3 is locked. Check the duty summary and save your changes.",
+                          "第三步已锁定，请检查关税汇总并保存修改。"))
+    elif missing:
+        status_box.info(tr("Partial total. Missing rates for items ", "仅统计已知关税，以下商品缺少税率：") + ", ".join(missing))
+
     left, middle, right = st.columns([1, 2, 1])
 
     if left.button(
@@ -1681,9 +1778,10 @@ def render_step2(
 
         type="primary",
 
-        use_container_width=True
+        use_container_width=True,
+        disabled=blocked
 
-    ):
+    ) and not blocked:
 
         st.session_state.step = 3
 
