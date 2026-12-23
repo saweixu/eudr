@@ -199,7 +199,11 @@ def build_groups(articles):
         grouped[key]["items"].append(item)
         grouped[key]["cartons"] += int(item["Cartons"])
     result = []
+    mix_id = 0
     for index, group in enumerate(grouped.values()):
+        if group["mixed"]:
+            mix_id += 1
+        group["mix_id"] = mix_id if group["mixed"] else 0
         if group["cartons"] <= 0:
             raise ValueError(
                 tr(
@@ -341,6 +345,7 @@ def generate_invoices(groups, matrix):
                 new_item["Value"] = values[invoice_index]
                 new_item["SplitGroup"] = gid
                 new_item["MixedCarton"] = group["mixed"]
+                new_item["MixNumber"] = group["mix_id"]
                 new_item["SourceArticle"] = item["Article"]
                 new_item["Article"] = (
                     len(invoices[invoice_index]) + 1
@@ -733,7 +738,59 @@ def show_totals(items):
 # ============================================================
 
 
+def mixed_table(items, selected=None):
+    from itertools import groupby
+    palette = ["DCEBFF", "FFE6C1", "D4F5DE", "EDE2FF", "CFF4F3", "FFDFE5"]
+    choosing = selected is not None
+    headers = [tr("Group", "混装组"), tr("Item", "序号"),
+               tr("English description", "英文品名"), tr("Chinese description", "中文品名"),
+               "HS Code", tr("Material", "材质"), tr("Mark", "箱唛"), tr("Units", "件数")]
+    if choosing:
+        headers.extend([tr("Available", "可用箱数"), tr("Selected cartons", "分配箱数")])
+    else:
+        headers.extend([tr("Net kg", "净重 kg"), tr("Gross kg", "毛重 kg"),
+                        tr("Value", "货值"), tr("Cartons", "箱数")])
+    out = ["""<style>
+    .saw3mix {max-height:450px;overflow:auto;border:1px solid #90a4b855;border-radius:10px;}
+    .saw3mix table {border-collapse:separate;border-spacing:0;width:100%;font-size:14px;}
+    .saw3mix td,.saw3mix th {white-space:nowrap;vertical-align:middle;padding:8px 10px;
+        border:0;border-bottom:1px solid #90a4b84d;border-right:1px solid #90a4b840;}
+    .saw3mix th {position:sticky;top:0;background:#e8eef6;color:#233851;text-align:left;z-index:1;}
+    .saw3mix td.box {text-align:center;font-weight:700;vertical-align:middle;}
+    </style><div class="saw3mix"><table><thead><tr>"""]
+    out.extend(f"<th>{html_escape(h)}</th>" for h in headers)
+    out.append("</tr></thead><tbody>")
+    for gid, batch in groupby(items, key=lambda x: x["SplitGroup"]):
+        batch = list(batch)
+        num = batch[0]["MixNumber"]
+        cartons = sum(int(x["Cartons"]) for x in batch)
+        shade = palette[(num - 1) % len(palette)]
+        style = f' style="background:#{shade};color:#172941"' if num else ""
+        span = f'class="box" rowspan="{len(batch)}"{style}'
+        label = f"🔒 MIX-{num:02d}" if num else "—"
+        for j, x in enumerate(batch):
+            out.append(f"<tr{style}>")
+            if j == 0:
+                out.append(f"<td {span}>{label}</td>")
+            values = [x["Article"], x["Description"], x["Chinese"], x["HS"],
+                      x["Material"], x["Mark"], x["Pieces"]]
+            if not choosing:
+                values.extend([x["Net"], x["Gross"], x["Value"]])
+            out.extend(f"<td>{html_escape(clean(v))}</td>" for v in values)
+            if j == 0:
+                out.append(f"<td {span}>{cartons}</td>")
+                if choosing:
+                    assigned = cartons if gid in selected else 0
+                    out.append(f"<td {span}>{assigned}</td>")
+            out.append("</tr>")
+    out.append("</tbody></table></div>")
+    st.html("".join(out))
+
+
 def show_articles(items):
+    if any(x.get("MixedCarton") for x in items):
+        mixed_table(items)
+        return
     if not items:
         st.info(
             tr(
@@ -849,8 +906,27 @@ def manual_mode(groups, invoice_count, first_auto=0):
         ):
             matrix[position] = available.copy()
             refresh_editor()
-    st.caption(
-        tr(
+    mixes = [g for g in groups if g["mixed"] and available[g["id"]] > 0]
+    proposal = [0] * len(groups)
+    if mixes:
+        st.markdown(tr("#### 📦 Mixed cartons", "#### 📦 混装箱"))
+        options = [g["id"] for g in mixes]
+        chosen = st.multiselect(
+            tr("Select entire groups for this invoice", "选择整组混装箱分配到当前发票"),
+            options, default=[i for i in options if matrix[position][i]],
+            format_func=lambda i: "MIX-%02d · %d %s" % (
+                groups[i]["mix_id"], available[i], tr("cartons", "箱")),
+            key=f"mix3_{st.session_state.split_id}_{position}_{st.session_state.split_revision}"
+        )
+        for gid in chosen:
+            proposal[gid] = available[gid]
+        mixed_table([dict(item, SplitGroup=g["id"], MixNumber=g["mix_id"])
+                     for g in mixes for item in g["items"]], set(chosen))
+        if any(not g["mixed"] and available[g["id"]] for g in groups):
+            st.markdown(tr("#### Other items", "#### 其他商品"))
+    if any(not g["mixed"] and available[g["id"]] for g in groups):
+        st.caption(
+            tr(
             "Enter the carton count. For a locked group, select all cartons or none.",
             "请输入需要分配的箱数。"
             "锁定的混装商品必须全部选择或不选择。"
@@ -859,7 +935,7 @@ def manual_mode(groups, invoice_count, first_auto=0):
     rows = []
     for group in groups:
         gid = group["id"]
-        if available[gid] <= 0:
+        if group["mixed"] or available[gid] <= 0:
             continue
         rows.append({
             "ID": gid + 1,
@@ -920,7 +996,6 @@ def manual_mode(groups, invoice_count, first_auto=0):
             height=460,
             key=editor_key
         )
-        proposal = [0] * len(groups)
         errors = []
         for _, row in edited.iterrows():
             gid = int(row["ID"]) - 1
@@ -965,14 +1040,14 @@ def manual_mode(groups, invoice_count, first_auto=0):
             for error in errors:
                 st.error(error)
             return False
-        matrix[position] = proposal
-    else:
+    if not rows and not mixes:
         st.info(
             tr(
                 "No cartons available for this invoice.",
                 "当前发票没有可用箱数。"
             )
         )
+    matrix[position] = proposal
     invoices = generate_invoices(groups, matrix)
     st.subheader(
         tr(
