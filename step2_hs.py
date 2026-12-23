@@ -447,13 +447,17 @@ def duty_summary(rows, originals, manual):
     return sum((v for v in amounts if v is not None), Decimal(0)), missing
 
 
-def show_customs(article, original, manual):
+def metric_panel(column, tone, name):
+    return column.container(key=f"saw2_{tone}_{name}")
+
+
+def show_customs(article, original, manual, section="current"):
 
     c1, amount_box, c2, c3 = st.columns(4)
     applied = item_rate(article, original, manual)
-    amount_box.metric(tr("Item duty", "本项关税"), money(line_duty(article, original, manual)))
+    metric_panel(amount_box, "green", f"{section}_amount_box").metric(tr("Item duty", "本项关税"), money(line_duty(article, original, manual)))
 
-    c1.metric(
+    metric_panel(c1, "amber", f"{section}_c1").metric(
 
         tr("Customs duty", "进口关税"),
 
@@ -475,7 +479,7 @@ def show_customs(article, original, manual):
 
     }
 
-    c2.metric(
+    metric_panel(c2, "violet", f"{section}_c2").metric(
 
         tr("Inspection risk", "查验等级"),
 
@@ -506,7 +510,7 @@ def show_customs(article, original, manual):
             "⚪ 未知"
         )
 
-    c3.metric(
+    metric_panel(c3, "blue", f"{section}_c3").metric(
 
         tr("Inspection history", "查验记录"),
 
@@ -572,6 +576,41 @@ def render_step2(
     lookup_hs
 
 ):
+
+    st.markdown("""
+    <style>
+    [class*="st-key-saw2_blue_"] [data-testid="stMetric"] {
+        background-color: rgba(59,130,246,0.12);
+        border: 1px solid rgba(59,130,246,0.32);
+        border-radius: 12px;
+        padding: 12px 14px;
+    }
+    [class*="st-key-saw2_violet_"] [data-testid="stMetric"] {
+        background-color: rgba(139,92,246,0.12);
+        border: 1px solid rgba(139,92,246,0.32);
+        border-radius: 12px;
+        padding: 12px 14px;
+    }
+    [class*="st-key-saw2_teal_"] [data-testid="stMetric"] {
+        background-color: rgba(13,148,136,0.12);
+        border: 1px solid rgba(13,148,136,0.32);
+        border-radius: 12px;
+        padding: 12px 14px;
+    }
+    [class*="st-key-saw2_amber_"] [data-testid="stMetric"] {
+        background-color: rgba(217,142,20,0.12);
+        border: 1px solid rgba(217,142,20,0.32);
+        border-radius: 12px;
+        padding: 12px 14px;
+    }
+    [class*="st-key-saw2_green_"] [data-testid="stMetric"] {
+        background-color: rgba(22,163,74,0.12);
+        border: 1px solid rgba(22,163,74,0.32);
+        border-radius: 12px;
+        padding: 12px 14px;
+    }
+    </style>
+    """, unsafe_allow_html=True)
 
     st.header(
 
@@ -665,7 +704,7 @@ def render_step2(
 
     m1, m2, m3, m4, duty_left, duty_right = st.columns([1, 1, 1.4, 1.5, 1.4, 1.7])
 
-    m1.metric(
+    metric_panel(m1, "blue", "m1").metric(
 
         tr("Items", "商品行数"),
 
@@ -673,7 +712,7 @@ def render_step2(
 
     )
 
-    m2.metric(
+    metric_panel(m2, "violet", "m2").metric(
 
         tr("Edited items", "已修改"),
 
@@ -681,7 +720,7 @@ def render_step2(
 
     )
 
-    m3.metric(
+    metric_panel(m3, "blue", "m3").metric(
 
         tr("Original value", "原始货值"),
 
@@ -689,7 +728,7 @@ def render_step2(
 
     )
 
-    m4.metric(
+    metric_panel(m4, "teal", "m4").metric(
 
         tr("Updated value", "修改后货值"),
 
@@ -704,8 +743,8 @@ def render_step2(
     og_total, og_missing = duty_summary(originals, originals, manual_rates)
     saved_total, saved_missing = duty_summary(corrected, originals, manual_rates)
     partial = tr(" (partial)", "（部分）")
-    duty_left.metric(tr("Original duty", "原始关税") + (partial if og_missing else ""), money(og_total))
-    total_box = duty_right.empty()
+    metric_panel(duty_left, "amber", "duty_left").metric(tr("Original duty", "原始关税") + (partial if og_missing else ""), money(og_total))
+    total_box = metric_panel(duty_right, "green", "duty_right").empty()
     settings["enabled"] = st.toggle(
         tr("Limit estimated duty", "启用关税上限"), value=settings["enabled"], key="cap_on_" + scope)
     if settings["enabled"]:
@@ -1335,7 +1374,7 @@ def render_step2(
 
         v1, v2, v3, old_box, new_box = st.columns([1, 1.5, 1.5, 1.5, 1.5])
 
-        v1.metric(
+        metric_panel(v1, "blue", "v1").metric(
 
             tr("Quantity", "数量"),
 
@@ -1343,7 +1382,7 @@ def render_step2(
 
         )
 
-        v2.metric(
+        metric_panel(v2, "blue", "v2").metric(
 
             tr("Original value", "原始货值"),
 
@@ -1351,7 +1390,7 @@ def render_step2(
 
         )
 
-        v3.metric(
+        metric_panel(v3, "teal", "v3").metric(
 
             tr("Updated value", "新申报货值"),
 
@@ -1397,8 +1436,8 @@ def render_step2(
                  or preview.get("VerifiedRate") != article.get("VerifiedRate"))
         before = line_duty(original, original, manual_rates)
         after = line_duty(preview, original, manual_rates) if valid_price else None
-        old_box.metric(tr("Original item duty", "原始商品关税"), money(before))
-        new_box.metric(tr("Updated item duty", "修改后商品关税"), money(after),
+        metric_panel(old_box, "amber", "old_box").metric(tr("Original item duty", "原始商品关税"), money(before))
+        metric_panel(new_box, "green", "new_box").metric(tr("Updated item duty", "修改后商品关税"), money(after),
                        delta=f"{after-before:+,.2f}" if before is not None and after is not None else None,
                        delta_color="off")
 
@@ -1416,7 +1455,7 @@ def render_step2(
 
             )
 
-            show_customs(preview, original, manual_rates)
+            show_customs(preview, original, manual_rates, "preview")
 
         # ----------------------------------------------------
         # BOUTONS
