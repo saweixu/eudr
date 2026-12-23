@@ -547,6 +547,11 @@ def load_databases(all_path, taric_path, all_time, taric_time):
 # RECHERCHE DU HS
 # ============================================================
 
+def simple_percent(value):
+    match = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*%", clean(value))
+    return Decimal(match[1].replace(",", ".")) if match else None
+
+
 def lookup_hs(code, all_db, taric_db):
 
     a = all_db.get(code, {})
@@ -569,9 +574,13 @@ def lookup_hs(code, all_db, taric_db):
     if not valid:
         source = "HS CODE NO VALID"
 
-    def get(key):
-
-        return a.get(key, "") or t.get(key, "")
+    # Prefer the All HS rate, including an explicit zero.
+    duty = clean(a.get("duty"))
+    from_all = duty not in ("", "-", "—", "/", "N/A")
+    if not from_all:
+        duty = clean(t.get("duty"))
+    if re.fullmatch(r"0(?:[.,]0+)?", duty):
+        duty = "0%"
 
     def measure(key):
 
@@ -586,17 +595,10 @@ def lookup_hs(code, all_db, taric_db):
 
         return ""
 
-    duty_a = a.get("duty", "")
-    duty_t = t.get("duty", "")
-
-    duty_conflict = bool(
-        duty_a and duty_t and duty_a != duty_t
-    )
-
     return {
         "Valid": valid,
         "Source": source,
-        "Duty": get("duty"),
+        "Duty": duty,
         "Controlled": a.get("controlled", None),
         "Risk": a.get("risk", ""),
         "Antidumping": measure("ad"),
@@ -605,9 +607,9 @@ def lookup_hs(code, all_db, taric_db):
         "CBAM": measure("cbam"),
         "Measure": t.get("measure", ""),
         "TaricStatus": a.get("status", ""),
-        "DutySource": t.get("duty_source", ""),
-        "DutyConflict": duty_conflict,
-        "TaricDuty": duty_t
+        "DutySource": "ALL HS" if from_all else t.get("duty_source", ""),
+        "DutyConflict": False,
+        "TaricDuty": "" if from_all else duty
     }
 
 
@@ -923,9 +925,6 @@ def build_table(articles):
 
         duty = x["Duty"] or "—"
 
-        if x["DutyConflict"]:
-
-            duty += " ⚠️ TARIC " + x["TaricDuty"]
 
         result.append({
 
@@ -1570,7 +1569,7 @@ filters = {
         lambda x: x["Source"] == "TARIC",
 
     tr("Check duty rate", "关税待核实"):
-        lambda x: x["DutyConflict"] or not x["Duty"]
+        lambda x: simple_percent(x["Duty"]) is None
 
 }
 
@@ -1699,18 +1698,12 @@ else:
 # ESTIMATION DES DROITS — TOUS LES ARTICLES DE L'ETAPE 1
 # ============================================================
 
-def simple_percent(value):
-    match = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*%", clean(value))
-    return Decimal(match[1].replace(",", ".")) if match else None
-
-
 def estimated_rates(items):
     rates, missing = {}, []
     for item in items:
         n = item["Article"]
         rate = simple_percent(item.get("Duty"))
-        other = simple_percent(item.get("TaricDuty"))
-        if rate is not None and (not item.get("DutyConflict") or rate == other):
+        if rate is not None:
             rates[n] = rate
         else:
             missing.append(item)
@@ -1733,8 +1726,8 @@ def duty_panel(items):
     manual = {}
     if missing:
         st.info(tr(
-            "For missing, complex or conflicting rates, enter the verified percentage in the last column (6.5 for 6.5%). Leave unknown rates blank. For minimum or maximum duties, use only a verified effective rate.",
-            "缺失、复合或冲突税率请在最后一列输入核实后的百分数（6.5 代表 6.5%）。未知请留空。"
+            "For missing or complex rates, enter the verified percentage in the last column (6.5 for 6.5%). Leave unknown rates blank. For minimum or maximum duties, use only a verified effective rate.",
+            "缺失或复合税率请在最后一列输入核实后的百分数（6.5 代表 6.5%）。未知请留空。"
             "有最低或最高税额限制时，仅填写已核实的实际税率。"
         ))
         signature = repr((st.session_state.invoice_id, st.session_state.selected_sheet,
@@ -1749,8 +1742,6 @@ def duty_panel(items):
         for x in missing:
             n = x["Article"]
             label = localize_measure(x["Duty"]) or "—"
-            if x.get("DutyConflict"):
-                label += " | TARIC " + localize_measure(x.get("TaricDuty") or "—")
             inputs.append({a:n, desc:x["Description"], "HS Code":x["HS"], source:label,
                            rate_col:st.session_state.duty_initial.get(n)})
         frame = pd.DataFrame(inputs)
