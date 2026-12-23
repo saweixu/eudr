@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from io import BytesIO
 from copy import copy
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from openpyxl import load_workbook, Workbook
@@ -1894,7 +1894,7 @@ def render_step4():
 
     data = totals(all_items)
 
-    m1, m2, m3 = st.columns(3)
+    m1, m2, m3, m4, m5, m6 = st.columns([1, 1, 1, 1.2, 1.2, 1.6])
 
     DutyCard(m1, "violet").metric(
 
@@ -1920,7 +1920,6 @@ def render_step4():
 
     )
 
-    m4, m5, m6 = st.columns(3)
 
     DutyCard(m4, "teal").metric(
 
@@ -1938,47 +1937,44 @@ def render_step4():
 
     )
 
-    currencies = {
-
-        p.get("currency", "EUR")
-
-        for p in partners
-
-    }
-
-    if len(currencies) == 1:
-
-        currency = next(iter(currencies))
-
-        DutyCard(m6, "green").metric(
-
-            tr("Value", "总货值") + " " + currency,
-
-            f'{data["Value"]:,.2f}'
-
-        )
-
+    from step3_split import invoice_duties
+    duties, missing_rates = invoice_duties(invoices)
+    duty_box = DutyCard(m6, "green")
+    usd = [i for i, p in enumerate(partners) if p.get("currency", "EUR") == "USD"]
+    fx = None
+    if any(duties[i] != 0 and i not in missing_rates for i in usd):
+        token = st.session_state.get("split_id", container)
+        saved_fx = st.session_state.setdefault("usd_eur_inputs", {})
+        raw_rate = st.text_input(
+            tr("Exchange rate for the duty estimate · 1 USD = … EUR",
+               "预估关税换算汇率 · 1 美元 = … 欧元"),
+            value=saved_fx.get(token, ""),
+            placeholder=tr("Enter the applicable rate", "请输入适用汇率"),
+            key="duty_fx_" + str(token)
+        ).strip()
+        saved_fx[token] = raw_rate
+        if re.fullmatch(r"[0-9]{1,4}(?:[.,][0-9]{1,12})?", raw_rate):
+            candidate = Decimal(raw_rate.replace(",", "."))
+            if candidate > 0:
+                fx = candidate
+        if fx is None:
+            st.info(tr("Enter a positive rate to include USD invoices in the euro total.",
+                       "请输入有效的正数汇率，以欧元汇总美元发票的关税。"))
+    if missing_rates:
+        refs = ", ".join(f"INV {idx+1:02d}" for idx in sorted(missing_rates))
+        st.warning(tr(f"Missing duty rates in {refs}. Complete them in step 2.",
+                      f"{refs} 缺少税率，请返回第二步补充。"))
+    total_label = tr("Pre-duty total (€)", "预估关税合计 (€)")
+    if missing_rates or (fx is None and any(duties[i] != 0 for i in usd)):
+        duty_box.metric(total_label, "—")
     else:
-
-        DutyCard(m6, "green").metric(
-
-            tr("Currencies", "币种"),
-
-            " / ".join(sorted(currencies))
-
-        )
-
-        st.warning(
-
-            tr(
-
-                "Multiple currencies selected. No automatic currency conversion.",
-
-                "存在多种货币，系统不会自动换算汇率。"
-
+        eur_total = sum(
+            (value * (fx if i in usd and value else Decimal("1"))).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
             )
-
+            for i, value in enumerate(duties)
         )
+        duty_box.metric(total_label, f"€ {eur_total:,.2f}")
 
     # --------------------------------------------------------
     # TABLEAU RECAPITULATIF
