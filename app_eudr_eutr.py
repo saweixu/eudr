@@ -1329,7 +1329,7 @@ except Exception as error:
 
 merge_enabled = st.toggle(
     tr("Group identical items on import", "导入时合并相同商品"),
-    value=st.session_state.get("merge_preview", True),
+    value=st.session_state.get("merge_preview", False),
     key="merge_switch_" + st.session_state.invoice_id
 )
 st.session_state.merge_preview = merge_enabled
@@ -1342,7 +1342,7 @@ else:
 
 merge_changed = (
     "corrected_articles" in st.session_state
-    and merge_enabled != st.session_state.get("merge_applied", True)
+    and merge_enabled != st.session_state.get("merge_applied", False)
 )
 if merge_changed:
     st.warning(tr("Continuing will reset your edits and invoice split. Restore the previous setting to keep them.",
