@@ -973,6 +973,12 @@ def build_table(articles):
 
             "HS Code": x["HS"],
 
+            tr("HS check", "编码核验"): (
+                "✅ ALL HS" if x["Valid"] and x["Source"] == "ALL HS"
+                else "✅ TARIC 2026" if x["Valid"] and x["Source"] == "TARIC"
+                else tr("🔴 Check", "🔴 待核实")
+            ),
+
             tr("Chinese description", "中文品名"):
                 x["Chinese"],
 
@@ -1681,7 +1687,7 @@ filters = {
     tr("📦 Mixed cartons only", "📦 仅显示混装箱"):
         lambda x: bool(mix_number(x)),
 
-    tr("🔴 Invalid HS codes", "🔴 无效编码"):
+    tr("🔴 HS codes to check", "🔴 待核实编码"):
         lambda x: not x["Valid"],
 
     tr("🟡 Previously inspected", "🟡 已查验"):
