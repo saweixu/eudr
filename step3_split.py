@@ -17,6 +17,44 @@ IMPORTERS_FILE = ROOT / "Importateurs.xlsx"
 # ============================================================
 
 
+from html import escape as html_escape
+
+
+class DutyCard:
+    colors = {
+        "blue": ("#DCEBFF", "#1956A7"),
+        "violet": ("#EDE2FF", "#6736A6"),
+        "teal": ("#CFF4F3", "#096A72"),
+        "amber": ("#FFE6C1", "#924600"),
+        "green": ("#D4F5DE", "#13663D"),
+    }
+
+    def __init__(self, column, tone):
+        self.slot = column.empty()
+        self.bg, self.ink = self.colors[tone]
+
+    def metric(self, label, value, delta=None, delta_color=None):
+        sign = ""
+        if delta is not None:
+            number = str(delta).strip()
+            arrow = "↓" if number.startswith("-") else "↑"
+            if not number.strip("+-0.,"):
+                arrow = "="
+            sign = arrow + " " + html_escape(number)
+        self.slot.markdown(
+            f'<div style="background:{self.bg} !important;color:{self.ink} !important;'
+            f'border:1px solid {self.ink}40;border-left:4px solid {self.ink};'
+            'border-radius:12px;padding:10px 13px;min-height:98px;'
+            'box-sizing:border-box;overflow-wrap:anywhere;line-height:1.28;">'
+            f'<div style="font-size:14px;font-weight:600;">{html_escape(str(label))}</div>'
+            '<div style="font-size:clamp(18px,1.45vw,25px);font-weight:750;'
+            'font-variant-numeric:tabular-nums;margin:4px 0;">'
+            f'{html_escape(str(value))}</div>'
+            f'<div style="font-size:13px;font-weight:500;">{sign}</div></div>',
+            unsafe_allow_html=True
+        )
+
+
 def tr(en, cn):
     return (
         en
@@ -682,13 +720,14 @@ def show_totals(items):
         tr("Gross kg", "毛重 kg"),
         tr("Value", "货值")
     ]
-    for i, key in enumerate(FIELDS):
+    colors = ["blue", "violet", "teal", "amber", "green"]
+    for i, key in enumerate(["Cartons", "Pieces", "Net", "Gross", "Value"]):
         value = data[key]
         if key in ["Cartons", "Pieces"]:
             formatted = f"{int(value):,}"
         else:
             formatted = f"{value:,.2f}"
-        columns[i].metric(labels[i], formatted)
+        DutyCard(columns[i], colors[i]).metric(labels[i], formatted)
 # ============================================================
 # APERCU DES ARTICLES
 # ============================================================
@@ -1319,15 +1358,15 @@ def render_step3():
         )
     )
     t1, t2, t3 = st.columns(3)
-    t1.metric(
+    DutyCard(t1, "blue").metric(
         tr("Total cartons", "总箱数"),
         total_cartons
     )
-    t2.metric(
+    DutyCard(t2, "green").metric(
         tr("Allocated", "已分配"),
         distributed
     )
-    t3.metric(
+    DutyCard(t3, "amber").metric(
         tr("Remaining", "剩余箱数"),
         remaining
     )
