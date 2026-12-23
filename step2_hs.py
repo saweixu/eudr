@@ -663,7 +663,7 @@ def render_step2(
         x["Value"] for x in corrected
     )
 
-    m1, m2, m3, m4 = st.columns(4)
+    m1, m2, m3, m4, duty_left, duty_right = st.columns([1, 1, 1.4, 1.5, 1.4, 1.7])
 
     m1.metric(
 
@@ -703,7 +703,6 @@ def render_step2(
 
     og_total, og_missing = duty_summary(originals, originals, manual_rates)
     saved_total, saved_missing = duty_summary(corrected, originals, manual_rates)
-    duty_left, duty_right = st.columns(2)
     partial = tr(" (partial)", "（部分）")
     duty_left.metric(tr("Original duty", "原始关税") + (partial if og_missing else ""), money(og_total))
     total_box = duty_right.empty()
@@ -1334,7 +1333,7 @@ def render_step2(
 
             )
 
-        v1, v2, v3 = st.columns(3)
+        v1, v2, v3, old_box, new_box = st.columns([1, 1.5, 1.5, 1.5, 1.5])
 
         v1.metric(
 
@@ -1398,7 +1397,6 @@ def render_step2(
                  or preview.get("VerifiedRate") != article.get("VerifiedRate"))
         before = line_duty(original, original, manual_rates)
         after = line_duty(preview, original, manual_rates) if valid_price else None
-        old_box, new_box = st.columns(2)
         old_box.metric(tr("Original item duty", "原始商品关税"), money(before))
         new_box.metric(tr("Updated item duty", "修改后商品关税"), money(after),
                        delta=f"{after-before:+,.2f}" if before is not None and after is not None else None,
