@@ -1461,7 +1461,8 @@ DutyCard(m4, "violet").metric(
     f'{totals["Pieces"]:,}'
 )
 
-m5, m6, m7 = st.columns(3)
+m5, m6, m7, m8 = st.columns(4)
+duty_slot = m8
 
 DutyCard(m5, "teal").metric(
     tr("Net weight (kg)", "净重 kg"),
@@ -1585,7 +1586,7 @@ def mixed_spans(items):
         start = end
 
 
-def render_excel_view(items):
+def render_excel_view(items, by_item, editable, merge):
     from urllib.parse import urlsplit
     from collections import Counter
     df = mix_table(items)
@@ -1595,6 +1596,11 @@ def render_excel_view(items):
     counts = Counter()
     for x in articles:
         counts[mix_number(x)] += int(x["Cartons"])
+    rate_col = tr("Rate (%)", "税率 (%)")
+    amount = tr("Estimated duty", "预估关税")
+    idx = df.columns.get_loc(tr("Duty (CN)", "中国进口关税")) + 1
+    for offset, field in enumerate((rate_col, amount)):
+        df.insert(idx + offset, field, [by_item[x["Article"]][field] for x in items])
     cols = list(df.columns)
     html = ["""<style>
     .saw-mix {overflow:auto;max-height:550px;border:1px solid #90a4b855;border-radius:10px;}
@@ -1619,12 +1625,24 @@ def render_excel_view(items):
         for pos in range(start, end):
             html.append(f"<tr{style}>")
             for col, val in zip(cols, values[pos]):
-                if num and col in (mix_header, carton):
+                if merge and num and col in (mix_header, carton):
                     if pos == start:
                         label = f"MIX-{num:02d}" if col == mix_header else str(counts[num])
                         if short and col == carton:
                             label += " *"
                         html.append(f'<td class="bundle" rowspan="{size}"{style}>{label}</td>')
+                    continue
+                if col in (rate_col, amount):
+                    n = int(items[pos]["Article"])
+                    v = by_item[n][col]
+                    if col == rate_col and n in editable:
+                        initial = "" if v is None else f"{v:.4f}".rstrip("0").rstrip(".")
+                        html.append(f'<td><input data-item="{n}" aria-label="{rate_col} {n}" '
+                                    f'inputmode="decimal" pattern="[0-9]{{1,8}}([.,][0-9]{{1,4}})?" '
+                                    f'placeholder="—" value="{initial}"></td>')
+                    else:
+                        label = "—" if v is None else (f"{v:,.2f}" if col == amount else f"{v:g}")
+                        html.append(f'<td class="num"><b>{label}</b></td>')
                     continue
                 raw = clean(val)
                 text = html_escape(raw)
@@ -1642,7 +1660,7 @@ def render_excel_view(items):
     if partial:
         st.caption(tr("* Cartons for the entire mixed group. Some rows are hidden by the filter.",
                       "* 箱数为整组混装箱总数，部分商品已被筛选隐藏。"))
-    st.html("".join(html))
+    return "".join(html)
 
 
 if mix_ids:
@@ -1775,57 +1793,49 @@ st.write(
 # AFFICHAGE DU TABLEAU
 # ============================================================
 
-if filtered:
 
-    if mix_ids and st.toggle(tr("Merge mixed carton cells", "合并混装箱单元格"),
-                             value=True, key="mix_excel_view"):
-        render_excel_view(filtered)
-    else:
-        df = mix_table(filtered, screen=True)
-
-        st.dataframe(
-
-            df,
-
-            use_container_width=True,
-
-            hide_index=True,
-
-            height=550,
-
-            column_config={
-
-                "HS Code": st.column_config.TextColumn(
-                    "HS Code",
-                    width="medium"
-                ),
-
-                tr("Link", "销售链接"):
-                    st.column_config.LinkColumn(
-
-                        tr("Link", "销售链接"),
-
-                        display_text=tr("Open", "打开")
-
-                    )
-
-            }
-
-        )
-
-else:
-
-    st.info(
-        tr(
-            "No matching results.",
-            "没有符合筛选条件的商品。"
-        )
-    )
-
-
-# ============================================================
-# ESTIMATION DES DROITS — TOUS LES ARTICLES DE L'ETAPE 1
-# ============================================================
+@st.cache_resource
+def rate_grid():
+    import tempfile
+    from pathlib import Path
+    import streamlit.components.v1 as components
+    folder = Path(tempfile.mkdtemp(prefix="saw_grid_"))
+    (folder / "index.html").write_text(r"""<!doctype html><meta charset="utf-8">
+<style>body{margin:0;font:14px sans-serif;background:#fff;color:#172941}
+input{width:90px;padding:5px;border:1px solid #dca632;background:#fff5cb;
+border-radius:5px;text-align:right;color:#172941}input:invalid{outline:2px solid #bc2544}</style>
+<div id="grid"></div><script>
+const grid=document.getElementById("grid");
+const send=(name,data)=>parent.postMessage({isStreamlitMessage:true,type:"streamlit:"+name,...data},"*");
+let last="", values={};
+window.addEventListener("message",e=>{
+ if(e.source!==parent||e.data.type!=="streamlit:render")return;
+ const markup=e.data.args.markup;
+ if(markup!==last){
+   const old=grid.querySelector(".saw-mix"), active=document.activeElement;
+   const key=active?.dataset?.item, draft=active?.value;
+   const top=old?.scrollTop||0, left=old?.scrollLeft||0;
+   grid.innerHTML=markup;
+   last=markup;
+   const box=grid.querySelector(".saw-mix");
+   if(old)box.scrollTo(left,top);
+   if(key){
+     const next=grid.querySelector('input[data-item="'+key+'"]');
+     if(next){next.value=draft;next.focus({preventScroll:true});}
+   }
+ }
+ send("setFrameHeight",{height:grid.offsetHeight+3});
+});
+grid.addEventListener("keydown",e=>{if(e.key==="Enter"&&e.target.matches("input"))e.target.blur()});
+grid.addEventListener("change",e=>{
+ const field=e.target;
+ if(!field.matches("input")||!field.reportValidity())return;
+ values[field.dataset.item]=field.value.replace(",",".");
+ send("setComponentValue",{dataType:"json",value:{id:Date.now()+"-"+Math.random(),values}});
+});
+send("componentReady",{apiVersion:1});
+</script>""", encoding="utf-8")
+    return components.declare_component("saw_invoice_rates", path=str(folder))
 
 def estimated_rates(items):
     rates, missing = {}, []
@@ -1840,8 +1850,7 @@ def estimated_rates(items):
 
 
 def duty_panel(items):
-    st.divider()
-    st.subheader(tr("Estimated customs duty", "预估关税"))
+
     st.caption(tr(
         "Includes all items regardless of filters. Units × unit value × rate / 100. Amounts use the invoice currency and exclude VAT and anti-dumping duties.",
         "按全部商品计算，不受筛选影响。件数 × 申报单价 × 税率 ÷ 100。金额使用发票币种，不含增值税及反倾销税。"
@@ -1849,45 +1858,17 @@ def duty_panel(items):
     rates, missing = estimated_rates(items)
     a = tr("Item", "序号")
     desc = tr("English description", "英文品名")
-    source = tr("Reference rate", "数据库税率")
     rate_col = tr("Rate (%)", "税率 (%)")
     amount = tr("Estimated duty", "预估关税")
     manual = {}
     if missing:
-        st.info(tr(
-            "For missing or complex rates, enter the verified percentage in the last column (6.5 for 6.5%). Leave unknown rates blank. For minimum or maximum duties, use only a verified effective rate.",
-            "缺失或复合税率请在最后一列输入核实后的百分数（6.5 代表 6.5%）。未知请留空。"
-            "有最低或最高税额限制时，仅填写已核实的实际税率。"
-        ))
+        st.caption(tr("Enter verified rates in the yellow cells (6.5 for 6.5%). Leave unknown rates blank.",
+                      "请在黄色单元格中填写核实后的税率（6.5 表示 6.5%），未知请留空。"))
         signature = repr((st.session_state.invoice_id, st.session_state.selected_sheet,
                           [(x["OriginalRows"], x["HS"], x["Duty"], x.get("TaricDuty")) for x in missing]))
         token = hashlib.sha256(signature.encode()).hexdigest()
         saved = st.session_state.setdefault("manual_duty_rates", {}).setdefault(token, {})
-        key = "duty_editor_" + token + st.session_state.language
-        if key not in st.session_state or st.session_state.get("duty_active") != key:
-            st.session_state.duty_initial = dict(saved)
-            st.session_state.duty_active = key
-        inputs = []
-        for x in missing:
-            n = x["Article"]
-            label = localize_measure(x["Duty"]) or "—"
-            inputs.append({a:n, desc:x["Description"], "HS Code":x["HS"], source:label,
-                           rate_col:st.session_state.duty_initial.get(n)})
-        frame = pd.DataFrame(inputs)
-        frame[rate_col] = frame[rate_col].astype("float64")
-        edited = st.data_editor(
-            frame, hide_index=True, use_container_width=True, num_rows="fixed",
-            disabled=[a, desc, "HS Code", source], key=key,
-            column_config={rate_col: st.column_config.NumberColumn(
-                rate_col, min_value=0.0, step=0.0001, format="%.4f", required=False)}
-        )
-        saved.clear()
-        for _, entry in edited.iterrows():
-            v = entry[rate_col]
-            if pd.notna(v) and Decimal(str(v)).is_finite() and v >= 0:
-                n = int(entry[a])
-                saved[n] = float(v)
-                manual[n] = Decimal(str(v))
+        manual = {n: Decimal(str(v)) for n, v in saved.items()}
 
     rows = []
     total = Decimal("0")
@@ -1917,16 +1898,31 @@ def duty_panel(items):
              else tr("Total estimated duty", "预估关税合计"))
     formatted = f"{total:,.2f}"
 
-    c1, c2, c3 = st.columns(3)
-    DutyCard(c1, "green").metric(title, formatted)
-    DutyCard(c2, "teal").metric(tr("Items calculated", "已计算商品行数"), len(items)-pending)
-    DutyCard(c3, "amber").metric(tr("Missing rates", "待填写税率行数"), pending)
+    DutyCard(duty_slot, "green").metric(title, formatted)
     if pending:
         st.warning(tr("Missing rates are excluded from the total. A 0% rate is included.",
                       "合计不包括税率为空的商品。0% 税率已计入。"))
-    table = pd.DataFrame(rows)
-    st.dataframe(table, hide_index=True, use_container_width=True,
-                 column_config={amount:st.column_config.NumberColumn(amount, format="%.2f")})
+    by_item = {r[a]:r for r in rows}
+    if filtered:
+        merge = not mix_ids or st.toggle(tr("Merge mixed carton cells", "合并混装箱单元格"),
+                                         value=True, key="mix_excel_view")
+        editable = {int(x["Article"]) for x in missing}
+        markup = render_excel_view(filtered, by_item, editable, merge)
+        if any(x["Article"] in editable for x in filtered):
+            event = rate_grid()(markup=markup, key="invoice_rates_" + token, default=None)
+            if isinstance(event, dict) and event.get("id") != st.session_state.get("last_grid_event_" + token):
+                st.session_state.last_grid_event = event.get("id")
+                for n in editable:
+                    value = event.get("values", {}).get(str(n))
+                    if value == "":
+                        saved.pop(n, None)
+                    elif isinstance(value, str) and re.fullmatch(r"[0-9]{1,8}(?:[.][0-9]{1,4})?", value):
+                        saved[n] = float(value)
+                st.rerun()
+        else:
+            st.html(markup)
+    else:
+        st.info(tr("No matching results.", "没有符合筛选条件的商品。"))
     rows.append({desc:title, amount:float(total)})
     return pd.DataFrame(rows)
 
