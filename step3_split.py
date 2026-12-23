@@ -1176,8 +1176,44 @@ def automatic_mode(groups, invoice_count, first_auto=0):
 # ============================================================
 
 
+def invoice_duties(invoices):
+    # Reuse the saved Step 2 estimates, including verified manual rates.
+    from step2_hs import line_duty, step1_rates
+    originals = st.session_state.articles
+    manual = step1_rates(originals)
+    estimates = {
+        row["Article"]: line_duty(row, og, manual)
+        for row, og in zip(st.session_state.corrected_articles, originals)
+    }
+    by_article = {}
+    for i, invoice in enumerate(invoices):
+        for row in invoice:
+            by_article.setdefault(row["SourceArticle"], []).append((i, int(row["Pieces"])))
+    amounts = [Decimal("0.00") for _ in invoices]
+    incomplete = set()
+    for source in st.session_state.regrouped_articles:
+        entries = by_article.get(source["Article"], [])
+        if not entries:
+            continue
+        duties = [estimates.get(n) for n in source["Step2Articles"]]
+        if any(value is None for value in duties):
+            incomplete.update(i for i, _ in entries)
+            continue
+        # Reserve the duty on unallocated units while editing a manual split.
+        counts = [qty for _, qty in entries]
+        remainder = int(source["Pieces"]) - sum(counts)
+        if remainder < 0:
+            raise ValueError(tr("Too many units allocated.", "分配件数超出可用数量。"))
+        shares = proportional_split(sum(duties), counts + [remainder], 2)
+        for (i, _), share in zip(entries, shares):
+            amounts[i] += share
+    return amounts, incomplete
+
+
 def show_summary(invoices):
     rows = []
+    duty_col = tr("Estimated duty", "预估关税")
+    amounts, incomplete = invoice_duties(invoices)
     for i, items in enumerate(invoices):
         values = totals(items)
         rows.append({
@@ -1199,13 +1235,23 @@ def show_summary(invoices):
             tr("Gross kg", "毛重 kg"):
                 float(values["Gross"]),
             tr("Value", "货值"):
-                float(values["Value"])
+                float(values["Value"]),
+            duty_col: None if i in incomplete else float(amounts[i])
         })
     st.dataframe(
         pd.DataFrame(rows),
+        column_config={duty_col: st.column_config.NumberColumn(duty_col, format="%.2f")},
         hide_index=True,
         use_container_width=True
     )
+    if incomplete:
+        refs = ", ".join(f"INV {idx+1:02d}" for idx in sorted(incomplete))
+        st.warning(tr(
+            f"Missing duty rates for {refs}. Complete them in step 2 to see the estimate.",
+            f"{refs} 存在缺失税率，请返回第二步补充后查看预估关税。"
+        ))
+
+
 # ============================================================
 # PAGE PRINCIPALE
 # ============================================================
