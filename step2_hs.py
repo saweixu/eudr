@@ -489,20 +489,12 @@ def metric_panel(column, tone, name):
     return DutyCard(column, tone)
 
 
-def show_customs(article, original, manual, section="current"):
+def rate_text(item, original, manual):
+    rate = item_rate(item, original, manual)
+    return f"{rate:f}%" if rate is not None else "—"
 
-    c1, amount_box, c2, c3 = st.columns(4)
-    applied = item_rate(article, original, manual)
-    metric_panel(amount_box, "green", f"{section}_amount_box").metric(tr("Item duty", "本项关税"), money(line_duty(article, original, manual)))
 
-    metric_panel(c1, "amber", f"{section}_c1").metric(
-
-        tr("Customs duty", "进口关税"),
-
-        f"{applied:f}%" if applied is not None else (localize_measure(article.get("Duty")) or "—")
-
-    )
-
+def customs_fields(article, original, manual):
     risk = article.get("Risk", "")
 
     risk_labels = {
@@ -516,14 +508,6 @@ def show_customs(article, original, manual, section="current"):
         "FAIBLE": tr("🟢 Low", "🟢 低")
 
     }
-
-    metric_panel(c2, "violet", f"{section}_c2").metric(
-
-        tr("Inspection risk", "查验等级"),
-
-        risk_labels.get(normalize(risk), risk or "—")
-
-    )
 
     controlled = article.get("Controlled")
 
@@ -548,14 +532,20 @@ def show_customs(article, original, manual, section="current"):
             "⚪ 未知"
         )
 
-    metric_panel(c3, "blue", f"{section}_c3").metric(
+    return {
+        tr("Duty rate", "税率"): rate_text(article, original, manual),
+        tr("Item duty", "本项关税"): money(line_duty(article, original, manual)),
+        tr("Inspection risk", "查验等级"): risk_labels.get(normalize(risk), risk or "—"),
+        tr("Inspection history", "查验记录"): control,
+    }
 
-        tr("Inspection history", "查验记录"),
 
-        control
-
-    )
-
+def show_customs(article, original, manual, section="current"):
+    if section == "preview":
+        st.dataframe(pd.DataFrame([customs_fields(article, original, manual)]),
+                     hide_index=True, use_container_width=True)
+    if item_rate(article, original, manual) is None and article.get("Duty"):
+        st.text(tr("Reference duty", "参考税率") + " · " + localize_measure(article["Duty"]))
     alerts = []
 
     for field in [
@@ -929,6 +919,9 @@ def render_step2(
 
             )
 
+            label += " | " + tr("Duty", "关税") + " " + rate_text(item, originals[i], manual_rates)
+            label += " · " + money(line_duty(item, originals[i], manual_rates))
+
             # Mesures douanières
 
             alerts = []
@@ -1012,55 +1005,26 @@ def render_step2(
         # INFORMATIONS ORIGINALES
         # ----------------------------------------------------
 
-        st.caption(
+        def detail_row(row, version):
+            return {
+                tr("Version", "版本"): version,
+                tr("English description", "英文品名"): row["Description"],
+                tr("Chinese description", "中文品名"): row["Chinese"],
+                "HS Code": row["HS"],
+                tr("Material", "材质"): row["Material"],
+                tr("Cartons", "箱数"): row["Cartons"],
+                tr("Units", "件数"): row["Pieces"],
+                tr("Unit price", "单价"): float(row["UnitPrice"]),
+                tr("Total value", "总货值"): float(row["Value"]),
+                **customs_fields(row, original, manual_rates),
+            }
 
-            tr(
-
-                "Original invoice details",
-
-                "原始发票商品信息"
-
-            )
-
-        )
-
-        original_table = pd.DataFrame([{
-
-            tr("English description", "英文品名"):
-                original["Description"],
-
-            tr("Chinese description", "中文品名"):
-                original["Chinese"],
-
-            "HS Code":
-                original["HS"],
-
-            tr("Material", "材质"):
-                original["Material"],
-
-            tr("Cartons", "箱数"):
-                original["Cartons"],
-
-            tr("Units", "件数"):
-                original["Pieces"],
-
-            tr("Unit price", "单价"):
-                float(original["UnitPrice"]),
-
-            tr("Total value", "总货值"):
-                float(original["Value"])
-
-        }])
-
-        st.dataframe(
-
-            original_table,
-
-            hide_index=True,
-
-            use_container_width=True
-
-        )
+        details = [detail_row(original, tr("Original", "原始"))]
+        saved_row = detail_row(article, tr("Original", "原始"))
+        if saved_row != details[0]:
+            saved_row[tr("Version", "版本")] = tr("Saved", "已保存")
+            details.append(saved_row)
+        st.dataframe(pd.DataFrame(details), hide_index=True, use_container_width=True)
 
         link = clean(original.get("Link"))
 
@@ -1672,6 +1636,10 @@ def render_step2(
 
                 tr("Updated value", "新货值"):
                     float(b["Value"]),
+                tr("Original rate", "原税率"): rate_text(a, a, manual_rates),
+                tr("New rate", "新税率"): rate_text(b, a, manual_rates),
+                tr("Original duty", "原关税"): money(line_duty(a, a, manual_rates)),
+                tr("New duty", "新关税"): money(line_duty(b, a, manual_rates)),
 
 
 
