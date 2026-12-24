@@ -18,7 +18,7 @@ from step4_export import render_step4
 # ============================================================
 
 st.set_page_config(
-    page_title="Customs Invoice Manager — SaW-X",
+    page_title="Customs Invoice Manager — V1",
     page_icon="📦",
     layout="wide"
 )
