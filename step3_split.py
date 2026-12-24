@@ -1256,6 +1256,22 @@ def invoice_reference(index):
     return f"{container}-{index+1}"
 
 
+def missing_invoice_fields(p):
+    from datetime import date
+    checks = [
+        (bool(p.get("exporter")), tr("Exporter", "出口商")),
+        (bool(p.get("importer")), tr("Importer", "进口商")),
+        (p.get("currency") in ("EUR", "USD"), tr("Currency", "申报货币")),
+        (p.get("procedure") in ("4200", "4000"), tr("Procedure", "递延方式")),
+        (p.get("terms") in ("CIF", "CIP", "FOB", "DAP", "DDP", "EXW"), tr("Delivery terms", "运输条款")),
+        (p.get("calculation_method") in ("1", "6"), tr("Valuation method", "估价方法")),
+        (p.get("delivery_country") in ("DE", "FR", "IT", "ES"), tr("Delivery country", "收货国家")),
+        (bool((p.get("delivery_city") or "").strip()), tr("Delivery city", "交货城市")),
+        (isinstance(p.get("invoice_date"), date), tr("Invoice date", "发票日期")),
+    ]
+    return [label for valid, label in checks if not valid]
+
+
 def render_step3():
     from step4_export import extract_container
     st.session_state.split_container_number = extract_container()
@@ -1544,15 +1560,15 @@ def render_step3():
                     "拆分前后总数不一致。"
                 )
             )
-    if any(not p.get("invoice_date") for p in st.session_state.split_partners):
+    missing_details = []
+    for i, partner in enumerate(st.session_state.split_partners):
+        fields = missing_invoice_fields(partner)
+        if fields:
+            missing_details.append(f"- **{invoice_reference(i)}** — " + tr(", ", "、").join(fields))
+    if missing_details:
         complete = False
-        st.warning(tr("Enter a date for each invoice.", "请填写每张发票的日期。"))
-    pending = [str(i+1) for i, p in enumerate(st.session_state.split_partners)
-               if p.get("calculation_method") not in ("1", "6")]
-    if pending:
-        complete = False
-        st.warning(tr("Select a valuation method for invoices ", "请选择以下发票的估价方法 ")
-                   + ", ".join(pending))
+        st.warning(tr("Complete these fields before exporting:", "请补全以下发票信息后再导出：")
+                   + "\n\n" + "\n".join(missing_details))
     if complete:
         st.success(
             tr(
@@ -1584,6 +1600,8 @@ def render_step3():
         disabled=not complete,
         use_container_width=True
     ):
+        if not complete:
+            st.stop()
         st.session_state.final_invoices = deepcopy(
             invoices
         )
