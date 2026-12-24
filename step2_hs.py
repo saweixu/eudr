@@ -214,7 +214,7 @@ def search_suggestions(
     taric_db,
     lookup_hs,
     limit,
-    include_checked=False
+    include_checked=True
 ):
 
     query = normalize(description)
@@ -673,7 +673,7 @@ def render_step2(
     dirty = False
     scope = st.session_state.invoice_id + "_" + st.session_state.selected_sheet
     settings = st.session_state.setdefault("limits_by_invoice", {}).setdefault(
-        scope, {"enabled": False, "limit": 3000.0, "include": False}
+        scope, {"enabled": False, "limit": 3000.0}
     )
 
     # --------------------------------------------------------
@@ -749,10 +749,7 @@ def render_step2(
     status_box = st.empty()
     st.caption(tr("All items, before VAT and anti-dumping duties. Edits are previewed until saved.",
                   "按全部商品计算，不含增值税及反倾销税。保存前显示修改预览。"))
-    include_checked = st.checkbox(
-        tr("Include previously inspected HS codes in suggestions", "推荐中包含已查验的海关编码"),
-        value=settings["include"], key="s2_include_" + scope)
-    settings["include"] = include_checked
+    include_checked = True
     index = build_index(str(all_hs_file), all_hs_file.stat().st_mtime_ns, include_checked)
     st.divider()
 
