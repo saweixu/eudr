@@ -167,7 +167,7 @@ def render_home():
     </style>
     """, unsafe_allow_html=True)
     brand, lang = st.columns([4, 1])
-    brand.markdown('<div class="saw-brand">SaW<span>-X</span></div>', unsafe_allow_html=True)
+    brand.markdown('<div class="saw-brand">V1</span></div>', unsafe_allow_html=True)
     lang.button("English" if cn else "中文", key="saw_lang",
                 on_click=switch_language, use_container_width=True)
     title = "发票制作系统" if cn else "Invoice Creation System"
