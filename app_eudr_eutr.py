@@ -1058,7 +1058,7 @@ with title_col:
                 {title}
             </div>
             <div style="font-size:13px;font-weight:500;color:#8492A6;letter-spacing:1.5px;">
-                <strong>SaW-X</strong>
+                <strong>V1</strong>
             </div>
         </div>
         """,
