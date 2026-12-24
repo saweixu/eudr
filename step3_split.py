@@ -598,7 +598,10 @@ def show_partners(invoice_index):
             invoice_index,
             "importer"
         )
-    c3, c4, c5 = st.columns(3)
+    c3, c4, c5, method_col, c6, c7, date_col, today_col = st.columns(
+        [1, 1, 1.15, 1.85, 1.15, 1.25, 1.4, 1.1],
+        gap="small", vertical_alignment="bottom"
+    )
     currencies = ["EUR", "USD"]
     procedures = ["4200", "4000"]
     terms = ["CIF", "CIP", "FOB", "DAP", "DDP", "EXW"]
@@ -652,30 +655,28 @@ def show_partners(invoice_index):
     day = partner.get("creation_day") or browser_day()
     partner["creation_day"] = day
     stamp = f"{st.session_state.split_id}_{invoice_index}_{day.isoformat()}"
-    use_day = st.checkbox(
-        tr(f"Invoice date — Use creation date ({day:%d/%m/%Y})",
-           f"发票日期 — 使用创建日期（{day:%d/%m/%Y}）"),
+    use_day = today_col.checkbox(
+        tr("Use creation date", "使用创建日期"),
         value=partner.get("use_creation_day", True),
         key=f"use_day_{stamp}"
     )
     partner["use_creation_day"] = use_day
-    if use_day:
-        partner["invoice_date"] = day
-    else:
-        chosen = st.date_input(
-            tr("Invoice date", "本张发票日期"),
-            value=partner.get("custom_day", day),
-            format="DD/MM/YYYY",
-            key=f"custom_day_{stamp}"
-        )
+    chosen = date_col.date_input(
+        tr("Invoice date", "发票日期"),
+        value=day if use_day else partner.get("custom_day", day),
+        format="DD/MM/YYYY",
+        disabled=use_day,
+        key=f"creation_day_{stamp}" if use_day else f"custom_day_{stamp}"
+    )
+    if not use_day:
         partner["custom_day"] = chosen
-        partner["invoice_date"] = chosen
+    partner["invoice_date"] = day if use_day else chosen
 
     methods = ["1", "6"]
     current = partner.get("calculation_method", "1" if automatic else None)
     if current not in methods:
         current = "1" if automatic else None
-    partner["calculation_method"] = st.selectbox(
+    partner["calculation_method"] = method_col.selectbox(
         tr("Valuation method", "估价方法"),
         methods,
         index=methods.index(current) if current else None,
@@ -684,18 +685,12 @@ def show_partners(invoice_index):
             tr("1 — Commercial Invoice", "1 — 商业发票")
             if m == "1" else tr("6 — Proforma Invoice", "6 — 形式发票")
         ),
+        help=tr("1 removes sales links. 6 keeps them.", "方法 1 移除销售链接，方法 6 保留销售链接。"),
         key=f"calc_{st.session_state.split_id}_{invoice_index}"
     )
-    if partner["calculation_method"] == "1":
-        st.caption(tr("Sales links will be removed from this invoice.",
-                      "此发票将移除销售链接。"))
-    elif partner["calculation_method"] == "6":
-        st.caption(tr("Original sales links will be kept.",
-                      "保留原始销售链接。"))
     # Livraison par facture, modifiable dans les deux modes
     countries = ["DE", "FR", "IT", "ES"]
     country = partner.get("delivery_country", "DE")
-    c6, c7 = st.columns(2)
     suffix = f"{st.session_state.split_id}_{invoice_index}"
     with c6:
         partner["delivery_country"] = st.selectbox(
